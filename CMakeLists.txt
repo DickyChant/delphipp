@@ -29,6 +29,7 @@ add_subdirectory(reco)
 add_subdirectory(dst)
 add_subdirectory(pipeline)
 add_subdirectory(sim)
+add_subdirectory(sim/calo_pid)
 add_subdirectory(apps)
 add_subdirectory(legacy)
 
