@@ -143,7 +143,7 @@ namespace delphipp::reco::pid::detail {
   double az = std::fabs(z);
   const double inv_sqrt_2pi = 1.0 / std::sqrt(2.0 * std::numbers::pi);
   for (int iter = 0; iter < 2; ++iter) {
-    const double f = std::erfc(az * std::numbers::sqrt1_2) - q;
+    const double f = std::erfc(az * (0.5 * std::numbers::sqrt2)) - q;
     const double pdf = 2.0 * inv_sqrt_2pi * std::exp(-0.5 * az * az);
     if (pdf > 1e-300) {
       az = std::max(0.0, az + f / pdf);
