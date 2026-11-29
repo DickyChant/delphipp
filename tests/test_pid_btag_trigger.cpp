@@ -419,7 +419,7 @@ int main() {
     trig::TriggerDetectorInput fcab_in{};
     fcab_in.fcab.forward.fca_hit_groups = 2;
     fcab_in.fcab.forward.fcb_plane_hits = {4, 3, 4};
-    fcab_in.fcab.forward.t1b_groups = {{30}, {32}, {34}};  // 30+32+34 = 96 in [93, 100]
+    fcab_in.fcab.forward.t1b_groups = {{{30}, {32}, {34}}};  // 30+32+34 = 96 in [93, 100]
     fcab_in.emf_low_fw = true;
     fcab_in.emf_low_bw = true;
     fcab_in.emf_energy_fw_gev = 42.0f;
