@@ -112,3 +112,20 @@ add_test(NAME calibration_fixers COMMAND test_calibration_fixers)
 add_executable(test_pid_btag_trigger test_pid_btag_trigger.cpp)
 target_link_libraries(test_pid_btag_trigger PRIVATE delphipp::reco::pid delphipp::reco::trigger)
 add_test(NAME pid_btag_trigger COMMAND test_pid_btag_trigger)
+
+add_executable(test_fastbus_bitfields test_fastbus_bitfields.cpp)
+target_link_libraries(test_fastbus_bitfields
+  PRIVATE
+    delphipp::reco::vd
+    delphipp::reco::id
+    delphipp::reco::od
+    delphipp::reco::hpc
+    delphipp::reco::emf
+    delphipp::reco::mub
+    delphipp::reco::muf
+    delphipp::reco::mus
+    delphipp::reco::rich
+    delphipp::reco::stc
+    delphipp::reco::sat
+)
+add_test(NAME fastbus_bitfields COMMAND test_fastbus_bitfields)

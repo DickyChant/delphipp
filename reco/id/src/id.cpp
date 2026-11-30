@@ -3,31 +3,45 @@
 
 #include "delphipp/reco/id.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numbers>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::id {
 
+// Port of DELPHI ID jet-chamber raw blocklet decoding (simana_v94d/src/car/idana.car:
+// SUBROUTINE EIRPMB, EIRJ, EICOTI, EICHWI).
+// Hardware LTD words carry coarse drift time CT[0..13], channel IWIRE[14..19],
+// LTD marker bit MK[23], and event tag IEVENT[24..31]; compact DELSIM/RAWD
+// words pack tdc[0..9], wire[10..14], sector[15..19], and lr_sign[20].
 std::vector<IdJetHit> unpack_raw_blocklet(std::span<const std::int32_t> words) {
   std::vector<IdJetHit> hits;
-  if (words.size() < 4) {
-    return hits;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
+    // Skip LTD end-of-blocklet marker words (EICOTI CMODE='MK', bit 23 set).
+    if (slice.has_hardware_marker && ((u >> 23) & 1u) != 0u) {
+      continue;
+    }
     const std::uint32_t tdc = u & 0x3FFu;
     if (tdc == 0u) {
       continue;
     }
-    const std::int32_t wire = static_cast<std::int32_t>((u >> 10) & 0x1Fu) % 24 + 1;
-    const std::int32_t sector = static_cast<std::int32_t>((u >> 15) & 0x1Fu) % kNumSectors + 1;
+    const std::int32_t wire =
+        std::clamp(static_cast<std::int32_t>((u >> 10) & 0x1Fu) % 24 + 1, 1, 24);
+    const std::int32_t sector =
+        std::clamp(static_cast<std::int32_t>((u >> 15) & 0x1Fu) % kNumSectors + 1,
+                   1, kNumSectors);
     const int lr_sign = ((u >> 20) & 1u) ? -1 : +1;
+    const float r_cm = 11.8f + static_cast<float>(wire - 1) * (10.5f / 23.0f);
     hits.push_back(IdJetHit{
         .sector = sector,
         .wire = wire,
-        .r_cm = 11.8f + static_cast<float>(wire - 1) * (10.5f / 23.0f),
+        .r_cm = r_cm,
         .drift_time_ns = static_cast<float>(tdc) * 2.0f,
         .lr_sign = lr_sign,
     });
