@@ -104,3 +104,7 @@ add_test(NAME sim_core COMMAND test_sim_core)
 add_executable(test_sim_calo_pid test_sim_calo_pid.cpp)
 target_link_libraries(test_sim_calo_pid PRIVATE delphipp::sim::calo_pid delphipp::pipeline)
 add_test(NAME sim_calo_pid COMMAND test_sim_calo_pid)
+
+add_executable(test_calibration_fixers test_calibration_fixers.cpp)
+target_link_libraries(test_calibration_fixers PRIVATE delphipp::reco::calibration)
+add_test(NAME calibration_fixers COMMAND test_calibration_fixers)
