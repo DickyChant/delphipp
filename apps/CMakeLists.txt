@@ -22,3 +22,20 @@ if(MSVC)
 else()
   target_compile_options(delphipp_fz_inspect PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(delphipp_sim delphipp_sim.cpp)
+target_link_libraries(delphipp_sim
+  PRIVATE
+    delphipp::sim
+    delphipp::sim::calo_pid
+    delphipp::pipeline
+    delphipp::core
+    delphipp::io
+    delphipp::dst
+)
+target_compile_features(delphipp_sim PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(delphipp_sim PRIVATE /W4)
+else()
+  target_compile_options(delphipp_sim PRIVATE -Wall -Wextra -Wpedantic)
+endif()

@@ -112,3 +112,19 @@ add_test(NAME calibration_fixers COMMAND test_calibration_fixers)
 add_executable(test_pid_btag_trigger test_pid_btag_trigger.cpp)
 target_link_libraries(test_pid_btag_trigger PRIVATE delphipp::reco::pid delphipp::reco::trigger)
 add_test(NAME pid_btag_trigger COMMAND test_pid_btag_trigger)
+
+add_executable(test_sim_cli_roundtrip test_sim_cli_roundtrip.cpp)
+target_link_libraries(test_sim_cli_roundtrip
+  PRIVATE
+    delphipp::sim
+    delphipp::sim::calo_pid
+    delphipp::pipeline
+    delphipp::io
+)
+target_compile_features(test_sim_cli_roundtrip PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(test_sim_cli_roundtrip PRIVATE /W4)
+else()
+  target_compile_options(test_sim_cli_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME sim_cli_roundtrip COMMAND test_sim_cli_roundtrip)
