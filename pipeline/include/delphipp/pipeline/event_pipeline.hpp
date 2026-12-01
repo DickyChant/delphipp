@@ -12,10 +12,15 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
+#include "delphipp/dst/energy_flow.hpp"
 #include "delphipp/dst/short_dst.hpp"
 #include "delphipp/io/fz_zebra_parser.hpp"
 #include "delphipp/magnetic_field.hpp"
+#include "delphipp/reco/pid/btag.hpp"
+#include "delphipp/reco/trigger/trigger.hpp"
+#include "delphipp/reco/v0_finder.hpp"
 #include "delphipp/tanagra_store.hpp"
 
 namespace delphipp::pipeline {
@@ -36,6 +41,11 @@ struct EventRecoOutput {
   std::size_t tracks_before_ambiguity = 0;
   std::size_t tracks_after_ambiguity = 0;
   std::size_t kalman_refits = 0;
+  std::vector<reco::tracking::V0Candidate> v0_candidates;
+  std::vector<dst::Jet> jets;
+  dst::EventShape event_shape{};
+  reco::pid::BTagEventResult btag_result{};
+  reco::trigger::TriggerDecision trigger_decision{};
 };
 
 class EventReconstructionPipeline {

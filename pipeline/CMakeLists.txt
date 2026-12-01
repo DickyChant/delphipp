@@ -36,6 +36,9 @@ target_link_libraries(delphipp_pipeline
     delphipp::reco::fwd
     delphipp::reco::rich
     delphipp::reco::tracking
+    delphipp::reco::pid
+    delphipp::reco::trigger
+    delphipp::reco::calibration
 )
 
 target_compile_features(delphipp_pipeline PUBLIC cxx_std_20)

@@ -266,6 +266,18 @@ int run_fz_file_reco(const CliOptions& opt,
     event_jsons.push_back(res.tanagra.to_bank_diff_json(res.run, res.event));
 
     if (opt.verbose) {
+      const float vis_e = std::isfinite(res.dst_event.visible_energy_gev)
+                              ? res.dst_event.visible_energy_gev
+                              : 0.0f;
+      const float thrust = std::isfinite(res.event_shape.thrust)
+                               ? res.event_shape.thrust
+                               : 0.5f;
+      const float y32 = std::isfinite(res.event_shape.y_cut_3to2)
+                            ? res.event_shape.y_cut_3to2
+                            : 0.0f;
+      const float p_btag = std::isfinite(res.btag_result.p_event_btag)
+                               ? res.btag_result.p_event_btag
+                               : 1.0f;
       std::cout << "  Event #" << (ev_idx + 1)
                 << " (run=" << res.run << ", evt=" << res.event
                 << "): banks=" << res.zebra_banks
@@ -275,7 +287,13 @@ int run_fz_file_reco(const CliOptions& opt,
                 << ", tracks=" << res.tracks_after_ambiguity
                 << "/" << res.tracks_before_ambiguity
                 << ", dst_particles=" << res.dst_event.particles.size()
-                << ", E_vis=" << res.dst_event.visible_energy_gev << " GeV\n";
+                << ", v0_candidates=" << res.v0_candidates.size()
+                << ", jets=" << res.jets.size()
+                << ", thrust=" << thrust
+                << ", y_cut_3to2=" << y32
+                << ", p_event_btag=" << p_btag
+                << ", t4_accept=" << (res.trigger_decision.t4_accept ? "true" : "false")
+                << ", E_vis=" << vis_e << " GeV\n";
     }
     reco_outputs.push_back(std::move(res));
   }
@@ -302,6 +320,15 @@ int run_fz_file_reco(const CliOptions& opt,
       const float vis_e = std::isfinite(r.dst_event.visible_energy_gev)
                               ? r.dst_event.visible_energy_gev
                               : 0.0f;
+      const float thrust = std::isfinite(r.event_shape.thrust)
+                               ? r.event_shape.thrust
+                               : 0.5f;
+      const float y32 = std::isfinite(r.event_shape.y_cut_3to2)
+                            ? r.event_shape.y_cut_3to2
+                            : 0.0f;
+      const float p_btag = std::isfinite(r.btag_result.p_event_btag)
+                               ? r.btag_result.p_event_btag
+                               : 1.0f;
       sofs << "    {\"index\": " << (i + 1)
            << ", \"run\": " << r.run
            << ", \"event\": " << r.event
@@ -315,6 +342,12 @@ int run_fz_file_reco(const CliOptions& opt,
            << ", \"tkr\": " << r.tanagra.tkr_count()
            << ", \"dst_particles\": " << r.dst_event.particles.size()
            << ", \"visible_energy_gev\": " << vis_e
+           << ", \"v0_candidates\": " << r.v0_candidates.size()
+           << ", \"jets\": " << r.jets.size()
+           << ", \"thrust\": " << thrust
+           << ", \"y_cut_3to2\": " << y32
+           << ", \"p_event_btag\": " << p_btag
+           << ", \"t4_accept\": " << (r.trigger_decision.t4_accept ? "true" : "false")
            << ", \"detectors\": {";
       bool first_det = true;
       for (const auto& [dname, cnt] : r.detector_blocklet_counts) {
