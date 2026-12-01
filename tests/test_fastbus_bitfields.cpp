@@ -97,8 +97,8 @@ int main() {
       CHECK(std::fabs(hits[0].pulse_height - 64.0f) < 1e-4f);
       CHECK(hits[1].layer == 3 && hits[1].module == 24 && hits[1].strip == 512 && !hits[1].is_z_side);
     }
-    CHECK(vd::unpack_raw_blocklet({4, vd::kDetectorId << 8, 0, 0}).empty());
-    CHECK(vd::unpack_raw_blocklet({5, vd::kDetectorId << 8, 0x5A5A, 0, 5}).empty());
+    CHECK(vd::unpack_raw_blocklet(std::vector<std::int32_t>{4, vd::kDetectorId << 8, 0, 0}).empty());
+    CHECK(vd::unpack_raw_blocklet(std::vector<std::int32_t>{5, vd::kDetectorId << 8, 0x5A5A, 0, 5}).empty());
   }
 
   // 2. ID: compact + 0x5A5A marked + LTD MK marker word (bit 23) skipped
