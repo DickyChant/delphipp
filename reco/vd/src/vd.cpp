@@ -5,27 +5,38 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <tuple>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::vd {
 
+// Port of DELPHI VD raw-data blocklet decoding (simana_v94d/src/car/vdana.car:
+// SUBROUTINE EVDECD, EVDCRD, EVDCD4, EVDCD5).
+// Hardware 4-word RAWD header: words[0]=NDATA, words[1]=NSIMUL/NDETEC flags,
+// words[2]=IDFEB (or 0x5A5A/0xA5A5 marker / 0 synthetic), words[3]=Sirocco
+// descriptor (NWS[0..14], IZ[16], IDMOD[17..21], ILAY[22..23], IFIPER[24..31]).
 std::vector<VdStripHit> unpack_raw_blocklet(std::span<const std::int32_t> words) {
   std::vector<VdStripHit> hits;
-  if (words.size() < 4) {
-    return hits;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
     const std::uint32_t adc = u & 0xFFu;
     if (adc == 0u) {
       continue;
     }
+    const std::int32_t layer =
+        std::clamp(static_cast<std::int32_t>((u >> 23) & 0x3u) % 3 + 1, 1, 3);
+    const std::int32_t module =
+        std::clamp(static_cast<std::int32_t>((u >> 18) & 0x1Fu) % 24 + 1, 1, 24);
+    const std::int32_t strip =
+        std::clamp(static_cast<std::int32_t>((u >> 8) & 0x3FFu), 0, 1023);
     hits.push_back(VdStripHit{
-        .layer = static_cast<std::int32_t>((u >> 23) & 0x3u) % 3 + 1,
-        .module = static_cast<std::int32_t>((u >> 18) & 0x1Fu) % 24 + 1,
-        .strip = static_cast<std::int32_t>((u >> 8) & 0x3FFu),
+        .layer = layer,
+        .module = module,
+        .strip = strip,
         .pulse_height = static_cast<float>(adc),
         .noise = 2.0f,
         .is_z_side = ((u >> 25) & 1u) != 0u,

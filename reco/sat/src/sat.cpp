@@ -5,26 +5,33 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numbers>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::sat {
 
+// Port of DELPHI SAT/LUM raw blocklet decoding (simana_v94d/src/car/satana.car:
+// SUBROUTINE ESTDEC, ESCDEC).
+// Hardware RAWD header checks NWBLTS == IQ(L0+NWBLTS), IORIG/ITYPE/IMODUL/
+// IERBIT in words[1], and MODE91[16..19] / IFCMM in words[2]; compact
+// DELSIM/RAWD words encode adc[0..11], ring[12..14], sector[15..19], arm[20].
 std::vector<SatElementHit> unpack_raw_blocklet(std::span<const std::int32_t> words) {
   std::vector<SatElementHit> hits;
-  if (words.size() < 4) {
-    return hits;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
   constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
     const std::uint32_t adc = u & 0xFFFu;
     if (adc == 0u) {
       continue;
     }
-    const std::int32_t ring = static_cast<std::int32_t>((u >> 12) & 0x7u) + 1;
-    const std::int32_t sector = static_cast<std::int32_t>((u >> 15) & 0x1Fu) % 24 + 1;
+    const std::int32_t ring =
+        std::clamp(static_cast<std::int32_t>((u >> 12) & 0x7u) + 1, 1, 8);
+    const std::int32_t sector =
+        std::clamp(static_cast<std::int32_t>((u >> 15) & 0x1Fu) % 24 + 1, 1, 24);
     const std::int32_t arm = ((u >> 20) & 1u) ? 2 : 1;
     hits.push_back(SatElementHit{
         .arm = arm,

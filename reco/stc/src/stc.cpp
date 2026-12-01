@@ -5,9 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <numbers>
 #include <queue>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::stc {
 
@@ -20,22 +24,26 @@ std::int32_t cyclic_sector_dist(std::int32_t a, std::int32_t b) noexcept {
 
 }  // namespace
 
+// Port of DELPHI STIC (STC) raw blocklet decoding (simana_v94d/src/car/stcana.car:
+// SUBROUTINE EKDECD).
+// Hardware header checks NF == IQ(LRAW+NF), NRAW = NF - 6, and dual 16-bit
+// ADC words indexed via NDAS_CAL/NDASTB (1..320); compact DELSIM/RAWD words
+// encode adc[0..11], ring[12..15], sector[16..19], and arm[20].
 std::vector<StcTowerHit> unpack_raw_blocklet(std::span<const std::int32_t> words) {
   std::vector<StcTowerHit> towers;
-  if (words.size() < 4) {
-    return towers;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
   constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
     const std::uint32_t adc = u & 0xFFFu;
     if (adc == 0u) {
       continue;
     }
-    const std::int32_t ring = static_cast<std::int32_t>((u >> 12) & 0xFu) % kNumRings + 1;
-    const std::int32_t sector = static_cast<std::int32_t>((u >> 16) & 0xFu) % kNumSectors + 1;
+    const std::int32_t ring =
+        std::clamp(static_cast<std::int32_t>((u >> 12) & 0xFu) % kNumRings + 1, 1, kNumRings);
+    const std::int32_t sector =
+        std::clamp(static_cast<std::int32_t>((u >> 16) & 0xFu) % kNumSectors + 1,
+                   1, kNumSectors);
     const std::int32_t arm = ((u >> 20) & 1u) ? 2 : 1;
     towers.push_back(StcTowerHit{
         .arm = arm,
