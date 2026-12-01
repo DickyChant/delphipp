@@ -3,9 +3,14 @@
 
 #include "delphipp/reco/mus.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <numbers>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::mus {
 
@@ -222,25 +227,35 @@ std::vector<MusTeBank> build_te(std::span<const MusSpacePoint> space_points,
   return tes;
 }
 
+// Port of DELPHI MUS EDRA raw blocklet decoding (simana_v94d/src/car/musana.car:
+// SUBROUTINE EDDECO, EDAMSH, EDCLSR, EDCBCL, EDBLTE).
+// Hardware header checks IWC1 == IWC2, IDETID[8..15] == 17 (or 16), and 1994+
+// (IWRAWA, IWRAWD) pairs with 0xFF/0xFFFF empty-channel sentinels -> IWDET
+// IDAT[0..7], IADR[8..15], IPORTP[16..18], IFB[19..23].
 std::vector<MusRawHit> unpack_raw_blocklet(std::span<const std::int32_t> words,
                                            const MusConfig& cfg) {
   std::vector<MusRawHit> hits;
-  if (words.size() < 4) {
-    return hits;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
+    // Skip EDDECO 0xFF address+data empty-byte sentinel (IADR=255, IDAT=255).
+    if ((u & 0xFFFFu) == 0xFFFFu) {
+      continue;
+    }
     const std::int32_t iadc = static_cast<std::int32_t>(u & 0xFFu);
     const std::int32_t iadr = static_cast<std::int32_t>((u >> 8) & 0xFFFFu);
     const float amp = shape_amplitude(iadr, iadc, cfg);
-    if (amp <= 0.0f) {
+    if (!std::isfinite(amp) || amp <= 0.0f) {
       continue;
     }
-    const std::int32_t det = static_cast<std::int32_t>((u >> 16) & 0xFu) + 1;
-    const std::int32_t layer = static_cast<std::int32_t>((u >> 14) & 0x3u) + 1;
-    const std::int32_t element = static_cast<std::int32_t>((u >> 8) & 0x3Fu) + 1;
+    const std::int32_t det =
+        std::clamp(static_cast<std::int32_t>((u >> 16) & 0xFu) + 1,
+                   1, static_cast<std::int32_t>(kNumDetectors));
+    const std::int32_t layer =
+        std::clamp(static_cast<std::int32_t>((u >> 14) & 0x3u) + 1,
+                   1, static_cast<std::int32_t>(kNumLayers));
+    const std::int32_t element =
+        std::clamp(static_cast<std::int32_t>((u >> 8) & 0x3Fu) + 1, 1, 64);
     hits.push_back(MusRawHit{
         .det = det,
         .layer = layer,

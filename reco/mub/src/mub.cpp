@@ -5,7 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numbers>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::mub {
 
@@ -186,30 +190,41 @@ std::optional<MubTripletResult> reconstruct_triplet(
   };
 }
 
+// Port of DELPHI MUB LTD raw blocklet decoding (simana_v94d/src/car/mubana.car:
+// SUBROUTINE EMUNPB, EMUNLB, EMLTIM, EMCHAN, EMDFTT).
+// Hardware LTD blocklets carry NW = IQ(LMLTD+1), ISLOT[16..22], hardware
+// end-marker bit IMARK[23], ICHAN[14..19] (0..47), and 14-bit JTIME[0..13];
+// compact DELSIM/RAWD words encode sector[22..27], layer[19..21], pos[16..18],
+// and 14-bit LTD time[0..13].
 std::vector<MubRawHit> unpack_raw_blocklet(std::span<const std::int32_t> words,
                                            const LtdCalibration& ltd) {
   std::vector<MubRawHit> hits;
-  if (words.size() < 4) {
-    return hits;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
   LtdCalibration eff = ltd;
-  if (eff.coarse_step_ns == 0.0f) {
+  if (!std::isfinite(eff.coarse_step_ns) || eff.coarse_step_ns <= 0.0f) {
     eff.coarse_step_ns = 8.0f;
   }
+  for (float& fs : eff.fine_step_ns) {
+    if (!std::isfinite(fs)) {
+      fs = 0.0f;
+    }
+  }
   constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
     if ((u & 0x3FFFu) == 0u) {
       continue;
     }
-    const std::int32_t sector = static_cast<std::int32_t>((u >> 22) & 0x3Fu) % 48 + 1;
-    const std::int32_t layer = static_cast<std::int32_t>((u >> 19) & 0x7u) % 7 + 1;
-    const std::int32_t pos = static_cast<std::int32_t>((u >> 16) & 0x7u) % 3 + 1;
+    const std::int32_t sector =
+        std::clamp(static_cast<std::int32_t>((u >> 22) & 0x3Fu) % 48 + 1, 1, 48);
+    const std::int32_t layer =
+        std::clamp(static_cast<std::int32_t>((u >> 19) & 0x7u) % 7 + 1, 1, 7);
+    const std::int32_t pos =
+        std::clamp(static_cast<std::int32_t>((u >> 16) & 0x7u) % 3 + 1, 1, 3);
     const float r_cm = 430.0f + static_cast<float>(layer) * 10.0f;
     const float phi_rad = (static_cast<float>((sector - 1) % 24) + 0.5f) * (kTwoPi / 24.0f);
     const float z_cm = (sector <= 24) ? 100.0f : -100.0f;
+    const float t_ns = ltd_time_ns(word, eff);
     hits.push_back(MubRawHit{
         .sector = sector,
         .layer = layer,
@@ -217,7 +232,7 @@ std::vector<MubRawHit> unpack_raw_blocklet(std::span<const std::int32_t> words,
         .r_cm = r_cm,
         .phi_rad = phi_rad,
         .z_cm = z_cm,
-        .time_ns = ltd_time_ns(words[i], eff),
+        .time_ns = std::isfinite(t_ns) ? t_ns : 0.0f,
     });
   }
   return hits;

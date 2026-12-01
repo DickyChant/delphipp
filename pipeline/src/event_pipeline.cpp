@@ -6,13 +6,19 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numbers>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
 #include "delphipp/helix.hpp"
 #include "delphipp/io/raw_blocklet.hpp"
 #include "delphipp/reco/ambiguity_solver.hpp"
+#include "delphipp/reco/calibration/calo_muon_fixers.hpp"
 #include "delphipp/reco/emf.hpp"
 #include "delphipp/reco/fwd_chambers.hpp"
 #include "delphipp/reco/had.hpp"
@@ -24,6 +30,9 @@
 #include "delphipp/reco/muf.hpp"
 #include "delphipp/reco/mus.hpp"
 #include "delphipp/reco/od.hpp"
+#include "delphipp/reco/pid/electron_id.hpp"
+#include "delphipp/reco/pid/hadron_id.hpp"
+#include "delphipp/reco/pid/muon_id.hpp"
 #include "delphipp/reco/rich.hpp"
 #include "delphipp/reco/sat.hpp"
 #include "delphipp/reco/stc.hpp"
@@ -42,6 +51,9 @@ constexpr float kPi = std::numbers::pi_v<float>;
 constexpr float kTwoPi = 2.0f * kPi;
 
 float wrap_dphi(float a, float b) noexcept {
+  if (!std::isfinite(a) || !std::isfinite(b)) {
+    return 0.0f;
+  }
   float d = a - b;
   while (d > kPi) d -= kTwoPi;
   while (d < -kPi) d += kTwoPi;
@@ -49,6 +61,9 @@ float wrap_dphi(float a, float b) noexcept {
 }
 
 float norm_phi(float phi) noexcept {
+  if (!std::isfinite(phi)) {
+    return 0.0f;
+  }
   while (phi < 0.0f) phi += kTwoPi;
   while (phi >= kTwoPi) phi -= kTwoPi;
   return phi;
@@ -58,6 +73,8 @@ struct RawTrackHit {
   reco::tracking::CylinderMeasurement meas{};
   std::int32_t ter_id = -1;
   float dedx_sample = 0.0f;
+  bool is_vd = false;
+  bool is_tpc = false;
 };
 
 struct RawCaloCluster {
@@ -66,12 +83,16 @@ struct RawCaloCluster {
   float theta_rad = 1.5707963f;
   float energy_gev = 0.0f;
   bool is_ecal = true;
+  bool is_hpc = false;
   bool matched = false;
+  std::array<float, 9> hpc_layer_energy_gev{};
 };
 
 struct RawMuonHit {
   float phi_rad = 0.0f;
   float z_cm = 0.0f;
+  reco::pid::MuonDetector detector = reco::pid::MuonDetector::None;
+  std::int32_t layer = 1;
 };
 
 struct RawRichMeasurement {
@@ -235,6 +256,17 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
   bool is_bhabha = false;
   std::unordered_set<std::int32_t> processed_rawd_links;
 
+  reco::trigger::TriggerDetectorInput trig_in{};
+  std::vector<float> tof_phis;
+  std::vector<float> hpc_phis;
+  std::vector<float> mub_phis;
+  bool fca_fw = false;
+  bool fca_bw = false;
+  bool fcb_fw = false;
+  bool fcb_bw = false;
+  bool sat_arm1 = false;
+  bool sat_arm2 = false;
+
   reco::hof::HofCalibration hof_calib{};
   reco::hof::HofStats hof_stats{};
   hof_stats.begin_event();
@@ -247,12 +279,17 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
   const auto muf_calib = make_default_muf_calib();
   const auto mus_geom = make_default_mus_geom();
 
-  auto push_calo_xyz = [&](const Vec3& xyz, float energy_gev, bool is_ecal) {
-    if (!std::isfinite(energy_gev) || energy_gev <= 0.0f) {
+  auto push_calo_xyz = [&](const Vec3& xyz,
+                           float energy_gev,
+                           bool is_ecal,
+                           bool is_hpc = false,
+                           const std::array<float, 9>& hpc_layers = {}) {
+    if (!std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2]) ||
+        !std::isfinite(energy_gev) || energy_gev <= 0.0f) {
       return;
     }
     const float r = std::sqrt(xyz[0] * xyz[0] + xyz[1] * xyz[1] + xyz[2] * xyz[2]);
-    if (r <= 1e-3f) {
+    if (!std::isfinite(r) || r <= 1e-3f) {
       return;
     }
     raw_calo_clusters.push_back(RawCaloCluster{
@@ -261,7 +298,9 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
         .theta_rad = std::acos(std::clamp(xyz[2] / r, -1.0f, 1.0f)),
         .energy_gev = energy_gev,
         .is_ecal = is_ecal,
+        .is_hpc = is_hpc,
         .matched = false,
+        .hpc_layer_energy_gev = hpc_layers,
     });
   };
 
@@ -289,10 +328,12 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
                 .material_x0 = 0.004f,
             },
             .ter_id = static_cast<std::int32_t>(ter_ids[k]),
+            .is_vd = true,
         });
       }
     } else if (pname == "ID") {
       const auto hits = reco::id::unpack_raw_blocklet(data);
+      trig_in.id_hits += static_cast<std::int32_t>(hits.size());
       const auto segs = reco::id::reconstruct_segments(hits);
       const auto ter_ids = reco::id::write_ter_banks(out.tanagra, segs);
       for (std::size_t k = 0; k < segs.size(); ++k) {
@@ -329,10 +370,12 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
             },
             .ter_id = static_cast<std::int32_t>(ter_ids[k]),
             .dedx_sample = p.charge * 0.025f,
+            .is_tpc = true,
         });
       }
     } else if (pname == "OD") {
       const auto tubes = reco::od::unpack_raw_blocklet(data);
+      trig_in.od_hits += static_cast<std::int32_t>(tubes.size());
       const auto elems = reco::od::reconstruct_planks(tubes);
       const auto ter_ids = reco::od::write_ter_banks(out.tanagra, elems);
       for (std::size_t k = 0; k < elems.size(); ++k) {
@@ -361,6 +404,13 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
           if (w.endcap == endcap) sub.push_back(w);
         }
         if (const auto seg = reco::fwd::fit_segment(sub); seg.has_value()) {
+          if (endcap == 1) {
+            if (pname == "FCB") fcb_fw = true;
+            else fca_fw = true;
+          } else {
+            if (pname == "FCB") fcb_bw = true;
+            else fca_bw = true;
+          }
           const auto ter_ids = reco::fwd::write_ter_banks(out.tanagra, std::span{&(*seg), 1}, fdet);
           const float r_xy = std::hypot(seg->x_cm, seg->y_cm);
           if (r_xy > 10.0f && r_xy < 260.0f) {
@@ -384,21 +434,54 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       const auto showers = reco::hpc::reconstruct_showers(hits);
       reco::hpc::write_ter_banks(out.tanagra, showers);
       for (const auto& s : showers) {
+        if (std::isfinite(s.energy_gev) && s.energy_gev > 0.0f) {
+          ++trig_in.hpc_clusters;
+          if (s.energy_gev >= 2.0f) {
+            ++trig_in.hpc_high_clusters;
+          }
+          trig_in.hpc_energy_gev += s.energy_gev;
+          hpc_phis.push_back(norm_phi(s.phi_rad));
+        }
         push_calo_xyz({s.r_cm * std::cos(s.phi_rad), s.r_cm * std::sin(s.phi_rad), s.z_cm},
-                      s.energy_gev, true);
+                      s.energy_gev, true, true, s.layer_energy_gev);
       }
     } else if (pname == "EMF") {
       const auto blocks = reco::emf::unpack_raw_blocklet(data);
       const auto clusters = reco::emf::find_clusters(blocks);
       reco::emf::write_ter_banks(out.tanagra, clusters);
       for (const auto& c : clusters) {
+        if (std::isfinite(c.energy_gev) && c.energy_gev > 0.0f) {
+          if (c.z_cm >= 0.0f) {
+            trig_in.emf_energy_fw_gev += c.energy_gev;
+          } else {
+            trig_in.emf_energy_bw_gev += c.energy_gev;
+          }
+        }
         push_calo_xyz({c.x_cm, c.y_cm, c.z_cm}, c.energy_gev, true);
       }
     } else if (pname == "HAC") {
-      const auto towers = reco::had::unpack_raw_blocklet(data);
+      auto towers = reco::had::unpack_raw_blocklet(data);
+      const reco::calibration::HcalFixConfig hcal_cfg{
+          .run_number = out.run,
+          .run_table_scale = reco::calibration::hcal_run_table_scale(out.run),
+      };
+      for (auto& t : towers) {
+        const reco::calibration::HcalTowerCalibration tcal{
+            .itheta = t.itheta,
+            .iphi = t.iphi,
+            .ilayer = t.ilayer,
+        };
+        const auto corr = reco::calibration::correct_hcal_tower_energy(
+            t.energy_gev, hcal_cfg, tcal);
+        t.energy_gev = (corr.has_value() && std::isfinite(*corr)) ? *corr : 0.0f;
+      }
       const auto clusters = reco::had::find_clusters(towers, 0.25f);
       reco::had::write_ter_banks(out.tanagra, clusters);
       for (const auto& cl : clusters) {
+        if (std::isfinite(cl.energy_gev) && cl.energy_gev > 0.0f) {
+          ++trig_in.hcal_clusters;
+          trig_in.hcal_energy_gev += cl.energy_gev;
+        }
         const float st = std::sin(cl.theta_rad);
         push_calo_xyz({cl.r_cm * st * std::cos(cl.phi_rad),
                        cl.r_cm * st * std::sin(cl.phi_rad),
@@ -421,6 +504,10 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       const auto clusters = reco::sat::reconstruct_clusters(hits);
       reco::sat::write_ter_banks(out.tanagra, clusters, sdet);
       for (const auto& c : clusters) {
+        if (std::isfinite(c.energy_gev) && c.energy_gev > 0.0f) {
+          if (c.arm == 1) sat_arm1 = true;
+          if (c.arm == 2) sat_arm2 = true;
+        }
         push_calo_xyz({c.r_cm * std::cos(c.phi_rad), c.r_cm * std::sin(c.phi_rad), c.z_cm},
                       c.energy_gev, true);
       }
@@ -446,22 +533,42 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
     } else if (pname == "TOF") {
       const auto tof_hits = reco::tof::unpack_raw_blocklet(data);
       if (!tof_hits.empty()) {
+        trig_in.tof_hits += static_cast<std::int32_t>(tof_hits.size());
+        for (const auto& h : tof_hits) {
+          if (h.r_cm > 1e-3f) {
+            tof_phis.push_back(norm_phi(h.r_phi_cm / h.r_cm));
+          }
+        }
         reco::tof::create_td_banks(out.tanagra, tof_hits);
       }
     } else if (pname == "MUB") {
       const auto hits = reco::mub::unpack_raw_blocklet(data);
+      trig_in.mub_hits += static_cast<std::int32_t>(hits.size());
       reco::mub::write_ter_banks(out.tanagra, hits);
       for (const auto& h : hits) {
-        raw_muon_hits.push_back(RawMuonHit{.phi_rad = norm_phi(h.phi_rad), .z_cm = h.z_cm});
+        const float phi = norm_phi(h.phi_rad);
+        mub_phis.push_back(phi);
+        raw_muon_hits.push_back(RawMuonHit{
+            .phi_rad = phi,
+            .z_cm = h.z_cm,
+            .detector = reco::pid::MuonDetector::Mub,
+            .layer = h.layer,
+        });
       }
     } else if (pname == "MUF") {
       const auto trips = reco::muf::unpack_raw_blocklet(data);
       const auto space_hits = reco::muf::reconstruct_hits(trips, muf_calib);
+      trig_in.muf_hits += static_cast<std::int32_t>(space_hits.size());
       reco::muf::write_ter_banks(out.tanagra, space_hits);
       for (const auto& h : space_hits) {
         const float z_cm = (h.quadrant <= 8) ? 450.0f : -450.0f;
         const float phi_rad = norm_phi(std::atan2(h.drift_dist_cm, h.x_wire_cm));
-        raw_muon_hits.push_back(RawMuonHit{.phi_rad = phi_rad, .z_cm = z_cm});
+        raw_muon_hits.push_back(RawMuonHit{
+            .phi_rad = phi_rad,
+            .z_cm = z_cm,
+            .detector = reco::pid::MuonDetector::Muf,
+            .layer = (h.layer > 0) ? h.layer : 1,
+        });
       }
     } else if (pname == "MUS") {
       const auto raw_hits = reco::mus::unpack_raw_blocklet(data);
@@ -471,7 +578,12 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       reco::mus::write_ter_banks(out.tanagra, tes);
       for (const auto& b : tes) {
         if (b.r > 1.0f) {
-          raw_muon_hits.push_back(RawMuonHit{.phi_rad = norm_phi(b.r_phi / b.r), .z_cm = b.z});
+          raw_muon_hits.push_back(RawMuonHit{
+              .phi_rad = norm_phi(b.r_phi / b.r),
+              .z_cm = b.z,
+              .detector = reco::pid::MuonDetector::Mus,
+              .layer = 1,
+          });
         }
       }
     } else if (pname == "RIB" || pname == "RIF") {
@@ -516,9 +628,16 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
         flat.reserve(hof_res.hits.size() * 8);
         for (const auto& h : hof_res.hits) {
           flat.insert(flat.end(), h.words.begin(), h.words.end());
+          if (h.words[1] > 0.0f) {
+            ++trig_in.hof_hits_fw;
+          } else {
+            ++trig_in.hof_hits_bw;
+          }
           raw_muon_hits.push_back(RawMuonHit{
               .phi_rad = norm_phi(h.words[2] * 0.25f),
               .z_cm = (h.words[1] > 0.0f) ? 350.0f : -350.0f,
+              .detector = reco::pid::MuonDetector::None,
+              .layer = 1,
           });
         }
         out.tanagra.add_tdr(TdrBank{
@@ -677,6 +796,10 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
   struct ChargedCandidate {
     dst::TrackPidInput pid_input;
     reco::tracking::CandidateTrack solver_cand;
+    reco::pid::ElectronIdInput electron_in{};
+    reco::pid::MuonIdInput muon_in{};
+    reco::pid::HadronIdInput hadron_in{};
+    std::int32_t n_vd_hits = 0;
   };
   std::vector<ChargedCandidate> charged_candidates;
   std::int32_t next_syn_id = -1;
@@ -929,11 +1052,19 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       std::vector<reco::tracking::CylinderMeasurement> meas;
       std::vector<std::int32_t> te_ids;
       std::vector<float> dedx_samples;
+      std::int32_t vd_hits = 0;
+      std::int32_t tpc_hits = 0;
       meas.reserve(cl.hits.size());
       te_ids.reserve(cl.hits.size());
       for (const auto* hp : cl.hits) {
         meas.push_back(hp->meas);
         te_ids.push_back(hp->ter_id > 0 ? hp->ter_id : next_syn_id--);
+        if (hp->is_vd) {
+          ++vd_hits;
+        }
+        if (hp->is_tpc) {
+          ++tpc_hits;
+        }
         if (hp->dedx_sample > 0.0f) {
           dedx_samples.push_back(hp->dedx_sample);
         }
@@ -973,11 +1104,41 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       const float trk_phi = norm_phi(chosen.phi0);
       float ecal_e = 0.0f;
       float hcal_e = 0.0f;
+      std::array<float, 9> hpc_layers{};
+      float best_hpc_e = 0.0f;
+      float hpc_z_cm = 0.0f;
+      float hpc_dz_cm = 0.0f;
+      float hpc_dphi_pos = 0.0f;
+      float hpc_dphi_dir = 0.0f;
       for (auto& cc : raw_calo_clusters) {
         if (std::fabs(wrap_dphi(cc.phi_rad, trk_phi)) < 0.25f &&
             std::fabs(cc.theta_rad - chosen.theta) < 0.35f) {
           if (cc.is_ecal) {
             ecal_e += cc.energy_gev;
+            if (cc.is_hpc) {
+              for (std::size_t lay = 0; lay < 9; ++lay) {
+                hpc_layers[lay] += cc.hpc_layer_energy_gev[lay];
+              }
+              if (cc.energy_gev > best_hpc_e) {
+                best_hpc_e = cc.energy_gev;
+                hpc_z_cm = cc.xyz_cm[2];
+                const float r_xy = std::hypot(cc.xyz_cm[0], cc.xyz_cm[1]);
+                const auto extrap = (r_xy > 10.0f)
+                                        ? propagate_to_cylinder(chosen, r_xy)
+                                        : std::nullopt;
+                if (extrap.has_value() &&
+                    std::isfinite(extrap->xyz[0]) && std::isfinite(extrap->xyz[1]) &&
+                    std::isfinite(extrap->xyz[2])) {
+                  hpc_dz_cm = extrap->xyz[2] - cc.xyz_cm[2];
+                  hpc_dphi_pos = wrap_dphi(
+                      std::atan2(extrap->xyz[1], extrap->xyz[0]), cc.phi_rad);
+                  hpc_dphi_dir = wrap_dphi(
+                      std::atan2(extrap->dir[1], extrap->dir[0]), cc.phi_rad);
+                } else {
+                  hpc_dphi_dir = wrap_dphi(trk_phi, cc.phi_rad);
+                }
+              }
+            }
           } else {
             hcal_e += cc.energy_gev;
           }
@@ -986,39 +1147,99 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       }
 
       bool has_mu = false;
+      reco::pid::MuonDetector mu_det = reco::pid::MuonDetector::None;
+      std::int32_t mu_layers = 0;
+      std::uint32_t mu_hit_pattern = 0u;
+      std::vector<float> mu_res_cm;
+      std::vector<float> mu_err_cm;
       for (const auto& mh : raw_muon_hits) {
-        if (std::fabs(wrap_dphi(mh.phi_rad, trk_phi)) < 0.30f) {
+        const float dphi = wrap_dphi(mh.phi_rad, trk_phi);
+        if (std::fabs(dphi) < 0.30f) {
           has_mu = true;
-          break;
+          if (mh.detector != reco::pid::MuonDetector::None) {
+            if (mu_det == reco::pid::MuonDetector::None ||
+                mh.detector == reco::pid::MuonDetector::Mub) {
+              mu_det = mh.detector;
+            }
+            ++mu_layers;
+            const int lay_bit = std::clamp(mh.layer, 1, 7) - 1;
+            mu_hit_pattern |= (1u << static_cast<unsigned>(lay_bit));
+            mu_res_cm.push_back(dphi * 445.0f);
+            mu_err_cm.push_back(60.0f);
+          }
         }
       }
+      const auto mu_chi2 = reco::pid::compute_muon_hit_chi2(
+          mu_res_cm, mu_err_cm, 1.0f, 1);
 
       bool has_rich = false;
       reco::rich::Species rich_sp = reco::rich::Species::Pion;
+      std::optional<reco::rich::RichRingMeasurement> rich_liq;
+      std::optional<reco::rich::RichRingMeasurement> rich_gas;
+      float rich_el_lik = -1.0f;
+      float rich_pi_lik = -1.0f;
       {
-        double sum_tc = 0.0;
-        std::int32_t n_ph = 0;
-        std::int32_t rich_det = reco::rich::kDetectorIdBrich;
+        double sum_tc_liq = 0.0;
+        std::int32_t n_ph_liq = 0;
+        double sum_tc_gas = 0.0;
+        std::int32_t n_ph_gas = 0;
         for (const auto& rh : raw_rich_hits) {
           if (std::fabs(wrap_dphi(rh.phi_rad, trk_phi)) < 0.25f) {
-            sum_tc += static_cast<double>(rh.theta_c_rad);
-            ++n_ph;
-            rich_det = rh.detector_id;
+            if (rh.detector_id == reco::rich::kDetectorIdFrich) {
+              sum_tc_gas += static_cast<double>(rh.theta_c_rad);
+              ++n_ph_gas;
+            } else {
+              sum_tc_liq += static_cast<double>(rh.theta_c_rad);
+              ++n_ph_liq;
+            }
           }
         }
-        if (n_ph > 0) {
-          const float p_mag = std::min(chosen.p_gev(b0.bz), 45.0f);
-          const reco::rich::RichRingMeasurement ring{
+        const float p_mag = std::min(chosen.p_gev(b0.bz), 45.0f);
+        if (n_ph_liq > 0) {
+          rich_liq = reco::rich::RichRingMeasurement{
               .momentum_gev = p_mag,
               .refractive_index = reco::rich::kRefractiveIndexLiquid,
-              .measured_theta_rad = static_cast<float>(sum_tc / static_cast<double>(n_ph)),
+              .measured_theta_rad = static_cast<float>(sum_tc_liq / static_cast<double>(n_ph_liq)),
               .sigma_theta_rad = 0.01f,
-              .num_photons = n_ph,
+              .num_photons = n_ph_liq,
           };
-          const auto lr = reco::rich::evaluate_hypotheses(ring);
-          reco::rich::write_ter_bank(out.tanagra, ring, lr, rich_det);
+          const auto lr = reco::rich::evaluate_hypotheses(*rich_liq);
+          reco::rich::write_ter_bank(
+              out.tanagra, *rich_liq, lr, reco::rich::kDetectorIdBrich);
           has_rich = true;
           rich_sp = lr.best_species;
+          const double ce = std::clamp(
+              static_cast<double>(lr.chi2[static_cast<std::size_t>(reco::rich::Species::Electron)]),
+              0.0, 100.0);
+          const double cpi = std::clamp(
+              static_cast<double>(lr.chi2[static_cast<std::size_t>(reco::rich::Species::Pion)]),
+              0.0, 100.0);
+          rich_el_lik = static_cast<float>(std::exp(-0.5 * ce));
+          rich_pi_lik = static_cast<float>(std::exp(-0.5 * cpi));
+        }
+        if (n_ph_gas > 0) {
+          rich_gas = reco::rich::RichRingMeasurement{
+              .momentum_gev = p_mag,
+              .refractive_index = reco::rich::kRefractiveIndexGasFwd,
+              .measured_theta_rad = static_cast<float>(sum_tc_gas / static_cast<double>(n_ph_gas)),
+              .sigma_theta_rad = 0.01f,
+              .num_photons = n_ph_gas,
+          };
+          const auto lr = reco::rich::evaluate_hypotheses(*rich_gas);
+          if (!has_rich) {
+            reco::rich::write_ter_bank(
+                out.tanagra, *rich_gas, lr, reco::rich::kDetectorIdFrich);
+            has_rich = true;
+            rich_sp = lr.best_species;
+            const double ce = std::clamp(
+                static_cast<double>(lr.chi2[static_cast<std::size_t>(reco::rich::Species::Electron)]),
+                0.0, 100.0);
+            const double cpi = std::clamp(
+                static_cast<double>(lr.chi2[static_cast<std::size_t>(reco::rich::Species::Pion)]),
+                0.0, 100.0);
+            rich_el_lik = static_cast<float>(std::exp(-0.5 * ce));
+            rich_pi_lik = static_cast<float>(std::exp(-0.5 * cpi));
+          }
         }
       }
 
@@ -1043,6 +1264,41 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
               .score = static_cast<double>(cl.hits.size()) +
                        static_cast<double>(ecal_e + hcal_e) * 0.1,
           },
+          .electron_in = reco::pid::ElectronIdInput{
+              .momentum_gev = chosen.p_gev(b0.bz),
+              .charge = q,
+              .theta_rad = chosen.theta,
+              .ecal_energy_gev = ecal_e,
+              .hcal_energy_gev = hcal_e,
+              .hpc_layer_energy_gev = hpc_layers,
+              .hpc_z_cm = hpc_z_cm,
+              .delta_z_cm = hpc_dz_cm,
+              .delta_phi_pos_rad = hpc_dphi_pos,
+              .delta_phi_dir_rad = hpc_dphi_dir,
+              .tpc_dedx = dedx,
+              .tpc_num_wires = tpc_hits,
+              .rich_electron_likelihood = rich_el_lik,
+              .rich_pion_likelihood = rich_pi_lik,
+          },
+          .muon_in = reco::pid::MuonIdInput{
+              .momentum_gev = chosen.p_gev(b0.bz),
+              .theta_rad = chosen.theta,
+              .detector = mu_det,
+              .num_layers = mu_layers,
+              .hit_pattern = mu_hit_pattern,
+              .chi2_total_pdf = mu_chi2.chi2_total_pdf,
+              .chi2_extrap_pdf = mu_chi2.chi2_extrap_pdf,
+              .hcal_total_energy_gev = hcal_e,
+              .apply_hcal_mip_veto = true,
+          },
+          .hadron_in = reco::pid::HadronIdInput{
+              .momentum_gev = chosen.p_gev(b0.bz),
+              .tpc_dedx = dedx,
+              .tpc_num_wires = tpc_hits,
+              .rich_liquid = rich_liq,
+              .rich_gas = rich_gas,
+          },
+          .n_vd_hits = vd_hits,
       });
     }
 
@@ -1060,6 +1316,7 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
   // 4. Global ambiguity resolution & TKR banking
   out.tracks_before_ambiguity = charged_candidates.size();
   std::vector<dst::TrackPidInput> accepted_tracks;
+  std::vector<ChargedCandidate> accepted_candidates;
 
   if (!charged_candidates.empty()) {
     std::vector<reco::tracking::CandidateTrack> solver_in;
@@ -1076,6 +1333,7 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
         continue;
       }
       accepted_tracks.push_back(c.pid_input);
+      accepted_candidates.push_back(c);
       const auto& trk = c.pid_input.track;
       out.tanagra.add_tkr(TkrBank{
           .charge = c.pid_input.charge,
@@ -1085,9 +1343,316 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
   }
   out.tracks_after_ambiguity = accepted_tracks.size();
 
-  // 5. Short-DST construction (primary vertex + PID + kinematics)
+  // 5. Short-DST construction (primary vertex + kinematics) & multi-algo PID enrichment
   out.dst_event = dst::build_short_dst(
       out.run, out.event, b0.bz, accepted_tracks, neutrals, beamspot, is_bhabha);
+
+  {
+    std::size_t cand_cursor = 0;
+    for (auto& ptcl : out.dst_event.particles) {
+      if (ptcl.charge == 0) {
+        continue;
+      }
+      while (cand_cursor < accepted_candidates.size()) {
+        const float cp = accepted_candidates[cand_cursor].pid_input.track.p_gev(b0.bz);
+        if (std::isfinite(cp) && cp <= 500.0f) {
+          break;
+        }
+        ++cand_cursor;
+      }
+      if (cand_cursor >= accepted_candidates.size()) {
+        break;
+      }
+      const auto& cand = accepted_candidates[cand_cursor++];
+      const float pmag = std::sqrt(ptcl.px * ptcl.px +
+                                   ptcl.py * ptcl.py +
+                                   ptcl.pz * ptcl.pz);
+      if (!std::isfinite(pmag) || pmag <= 0.0f) {
+        continue;
+      }
+
+      auto mu_in = cand.muon_in;
+      mu_in.momentum_gev = pmag;
+      mu_in.theta_rad = cand.pid_input.track.theta;
+      mu_in.hcal_total_energy_gev = cand.pid_input.hcal_energy_gev;
+      const auto mu_res = reco::pid::identify_muon(mu_in);
+
+      auto el_in = cand.electron_in;
+      el_in.momentum_gev = pmag;
+      el_in.charge = cand.pid_input.charge;
+      el_in.theta_rad = cand.pid_input.track.theta;
+      el_in.ecal_energy_gev = cand.pid_input.ecal_energy_gev;
+      el_in.hcal_energy_gev = cand.pid_input.hcal_energy_gev;
+      const auto el_res = reco::pid::identify_electron(el_in);
+
+      auto had_in = cand.hadron_in;
+      had_in.momentum_gev = pmag;
+      const auto had_res = reco::pid::identify_hadron(had_in);
+
+      const bool is_mu =
+          (mu_res.tag >= reco::pid::MuonTag::Loose) ||
+          (mu_res.tag >= reco::pid::MuonTag::VeryLoose &&
+           mu_res.passes_hcal_mip_veto && pmag > 2.0f) ||
+          (cand.pid_input.has_muon_hit && pmag > 2.0f &&
+           mu_res.passes_hcal_mip_veto &&
+           mu_in.detector == reco::pid::MuonDetector::None);
+
+      if (is_mu) {
+        ptcl.muon_tag = true;
+        ptcl.pid = dst::ParticleTag::Muon;
+      } else {
+        ptcl.muon_tag = false;
+        if (el_res.tag >= reco::pid::ElectronTag::Loose ||
+            (pmag > 1.0f && (cand.pid_input.ecal_energy_gev / pmag) > 0.75f &&
+             cand.pid_input.hcal_energy_gev < 1.0f &&
+             el_res.tag != reco::pid::ElectronTag::None)) {
+          ptcl.pid = dst::ParticleTag::Electron;
+        } else if (had_res.proton_tag >= 1 ||
+                   had_res.best_species == reco::rich::Species::Proton) {
+          ptcl.pid = dst::ParticleTag::Proton;
+        } else if (had_res.kaon_tag >= 1 ||
+                   had_res.best_species == reco::rich::Species::Kaon) {
+          ptcl.pid = dst::ParticleTag::Kaon;
+        } else if (cand.pid_input.has_rich &&
+                   had_res.best_species == reco::rich::Species::Electron) {
+          ptcl.pid = dst::ParticleTag::Electron;
+        } else if (cand.pid_input.has_rich &&
+                   had_res.best_species == reco::rich::Species::Muon) {
+          ptcl.pid = dst::ParticleTag::Muon;
+        } else {
+          ptcl.pid = dst::ParticleTag::Pion;
+        }
+      }
+    }
+  }
+
+  // 6. V0 / secondary decay vertex reconstruction
+  if (accepted_tracks.size() >= 2) {
+    std::vector<PerigeeTrack> v0_tracks;
+    std::vector<std::int32_t> v0_charges;
+    v0_tracks.reserve(accepted_tracks.size());
+    v0_charges.reserve(accepted_tracks.size());
+    for (const auto& t : accepted_tracks) {
+      if (std::isfinite(t.track.eps) && std::isfinite(t.track.z0) &&
+          std::isfinite(t.track.theta) && std::isfinite(t.track.phi0) &&
+          std::isfinite(t.track.inv_r)) {
+        v0_tracks.push_back(t.track);
+        v0_charges.push_back(t.charge);
+      }
+    }
+    const Vec3 pv_safe{
+        std::isfinite(out.dst_event.primary_vertex.xyz_cm[0])
+            ? out.dst_event.primary_vertex.xyz_cm[0]
+            : 0.0f,
+        std::isfinite(out.dst_event.primary_vertex.xyz_cm[1])
+            ? out.dst_event.primary_vertex.xyz_cm[1]
+            : 0.0f,
+        std::isfinite(out.dst_event.primary_vertex.xyz_cm[2])
+            ? out.dst_event.primary_vertex.xyz_cm[2]
+            : 0.0f,
+    };
+    if (v0_tracks.size() >= 2 && std::isfinite(b0.bz)) {
+      const auto raw_v0s = reco::tracking::find_v0_candidates(
+          v0_tracks, v0_charges, b0.bz, pv_safe);
+      for (const auto& v0 : raw_v0s) {
+        if (std::isfinite(v0.decay_xyz_cm[0]) &&
+            std::isfinite(v0.decay_xyz_cm[1]) &&
+            std::isfinite(v0.decay_xyz_cm[2]) &&
+            std::isfinite(v0.decay_length_cm) &&
+            std::isfinite(v0.dca_cm) &&
+            std::isfinite(v0.mass_kshort_gev) &&
+            std::isfinite(v0.mass_lambda_gev) &&
+            std::isfinite(v0.mass_antilambda_gev) &&
+            std::isfinite(v0.mass_ee_gev)) {
+          out.v0_candidates.push_back(v0);
+        }
+      }
+    }
+  }
+
+  // 7. Durham jet clustering & event-shape computation
+  out.jets = dst::cluster_durham_jets(out.dst_event.particles);
+  std::erase_if(out.jets, [](const dst::Jet& j) {
+    return !std::isfinite(j.px) || !std::isfinite(j.py) ||
+           !std::isfinite(j.pz) || !std::isfinite(j.energy);
+  });
+  out.event_shape = dst::compute_event_shape(out.dst_event.particles);
+  if (!std::isfinite(out.event_shape.thrust)) {
+    out.event_shape.thrust = 0.5f;
+  }
+  for (float& ax : out.event_shape.thrust_axis) {
+    if (!std::isfinite(ax)) {
+      out.event_shape.thrust_axis = {0.0f, 0.0f, 1.0f};
+      break;
+    }
+  }
+  if (!std::isfinite(out.event_shape.visible_mass_gev)) {
+    out.event_shape.visible_mass_gev = 0.0f;
+  }
+  if (!std::isfinite(out.event_shape.missing_pt_gev)) {
+    out.event_shape.missing_pt_gev = 0.0f;
+  }
+  if (!std::isfinite(out.event_shape.y_cut_3to2)) {
+    out.event_shape.y_cut_3to2 = 0.0f;
+  }
+
+  // 8. 3D lifetime b-tagging wrt primary vertex & leading/closest jet axis
+  if (!accepted_candidates.empty()) {
+    std::vector<reco::pid::BTagTrackInput> btag_in;
+    btag_in.reserve(accepted_candidates.size());
+
+    const Vec3 fallback_jet =
+        !out.jets.empty()
+            ? Vec3{out.jets.front().px, out.jets.front().py, out.jets.front().pz}
+            : out.event_shape.thrust_axis;
+
+    for (const auto& c : accepted_candidates) {
+      const auto& trk = c.pid_input.track;
+      if (!std::isfinite(trk.eps) || !std::isfinite(trk.z0) ||
+          !std::isfinite(trk.theta) || !std::isfinite(trk.phi0) ||
+          !std::isfinite(trk.inv_r)) {
+        continue;
+      }
+      const float st = std::sin(trk.theta);
+      const Vec3 trk_dir{
+          st * std::cos(trk.phi0),
+          st * std::sin(trk.phi0),
+          std::cos(trk.theta),
+      };
+      Vec3 jet_axis = fallback_jet;
+      double best_dot = -2.0;
+      for (const auto& j : out.jets) {
+        const double jmag = std::sqrt(static_cast<double>(j.px) * j.px +
+                                      static_cast<double>(j.py) * j.py +
+                                      static_cast<double>(j.pz) * j.pz);
+        if (jmag <= 1e-6) {
+          continue;
+        }
+        const double dot = (static_cast<double>(j.px) * trk_dir[0] +
+                            static_cast<double>(j.py) * trk_dir[1] +
+                            static_cast<double>(j.pz) * trk_dir[2]) /
+                           jmag;
+        if (dot > best_dot) {
+          best_dot = dot;
+          jet_axis = Vec3{j.px, j.py, j.pz};
+        }
+      }
+      btag_in.push_back(reco::pid::BTagTrackInput{
+          .track = trk,
+          .sigma_rphi_cm = 0.0035f,
+          .sigma_z_cm = 0.0070f,
+          .n_vd_rphi = (c.n_vd_hits > 0) ? std::min(c.n_vd_hits, 3) : 3,
+          .n_vd_z = 2,
+          .jet_axis = jet_axis,
+      });
+    }
+
+    reco::pid::BTagConfig bcfg{};
+    if (std::isfinite(b0.bz) && std::fabs(b0.bz) > 1e-6f) {
+      bcfg.bz_gev_per_cm = b0.bz;
+    }
+    out.btag_result = reco::pid::evaluate_event_btag(
+        btag_in, out.dst_event.primary_vertex, out.event_shape.thrust_axis, bcfg);
+
+    auto sanitize_prob = [](float& p) {
+      if (!std::isfinite(p)) {
+        p = 1.0f;
+      }
+    };
+    sanitize_prob(out.btag_result.p_event_btag);
+    sanitize_prob(out.btag_result.p_event_negative);
+    sanitize_prob(out.btag_result.p_event_all);
+    sanitize_prob(out.btag_result.p_hemisphere_btag[0]);
+    sanitize_prob(out.btag_result.p_hemisphere_btag[1]);
+    sanitize_prob(out.btag_result.p_hemisphere_negative[0]);
+    sanitize_prob(out.btag_result.p_hemisphere_negative[1]);
+    for (auto& bt : out.btag_result.tracks) {
+      auto zero_if_nan = [](float& v) {
+        if (!std::isfinite(v)) {
+          v = 0.0f;
+        }
+      };
+      zero_if_nan(bt.ip_rphi_cm);
+      zero_if_nan(bt.ip_z_cm);
+      zero_if_nan(bt.ip_3d_cm);
+      zero_if_nan(bt.sigma_rphi_cm);
+      zero_if_nan(bt.sigma_z_cm);
+      zero_if_nan(bt.sigma_3d_cm);
+      zero_if_nan(bt.significance_rphi);
+      zero_if_nan(bt.significance_z);
+      zero_if_nan(bt.significance_3d);
+      zero_if_nan(bt.dist_to_jet_cm);
+      sanitize_prob(bt.prob_rphi);
+      sanitize_prob(bt.prob_z);
+      sanitize_prob(bt.prob_3d);
+    }
+  }
+
+  // 9. T1-T4 trigger decision
+  {
+    auto has_back_to_back = [](const std::vector<float>& phis) noexcept -> bool {
+      for (std::size_t i = 0; i < phis.size(); ++i) {
+        for (std::size_t j = i + 1; j < phis.size(); ++j) {
+          if (std::fabs(wrap_dphi(phis[i], phis[j])) > 2.5f) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    trig_in.tof_back_to_back = has_back_to_back(tof_phis);
+    trig_in.hpc_back_to_back = has_back_to_back(hpc_phis);
+    trig_in.mub_back_to_back = has_back_to_back(mub_phis);
+    trig_in.fca_fcb_fw = fca_fw && fcb_fw;
+    trig_in.fca_fcb_bw = fca_bw && fcb_bw;
+    trig_in.emf_low_fw = (trig_in.emf_energy_fw_gev >= 1.5f);
+    trig_in.emf_low_bw = (trig_in.emf_energy_bw_gev >= 1.5f);
+    trig_in.emf_high_fw = (trig_in.emf_energy_fw_gev >= 10.0f);
+    trig_in.emf_high_bw = (trig_in.emf_energy_bw_gev >= 10.0f);
+    trig_in.sat_bhabha_coincidence = is_bhabha || (sat_arm1 && sat_arm2);
+
+    std::int32_t n_charged = 0;
+    float max_p = 0.0f;
+    std::vector<float> trk_phis;
+    for (const auto& ptcl : out.dst_event.particles) {
+      if (ptcl.charge != 0) {
+        ++n_charged;
+        const float pmag = std::sqrt(ptcl.px * ptcl.px +
+                                     ptcl.py * ptcl.py +
+                                     ptcl.pz * ptcl.pz);
+        if (std::isfinite(pmag)) {
+          max_p = std::max(max_p, pmag);
+        }
+        if (std::isfinite(ptcl.px) && std::isfinite(ptcl.py)) {
+          trk_phis.push_back(norm_phi(std::atan2(ptcl.py, ptcl.px)));
+        }
+      }
+    }
+    trig_in.charged_multiplicity = n_charged;
+    trig_in.visible_energy_gev = std::isfinite(out.dst_event.visible_energy_gev)
+                                     ? out.dst_event.visible_energy_gev
+                                     : 0.0f;
+    trig_in.max_track_p_gev = max_p;
+    if (out.detector_blocklet_counts.contains("TPC")) {
+      trig_in.tpc_tracks = n_charged;
+      trig_in.tpc_back_to_back = has_back_to_back(trk_phis);
+    }
+
+    auto finite_or_zero = [](float& v) {
+      if (!std::isfinite(v) || v < 0.0f) {
+        v = 0.0f;
+      }
+    };
+    finite_or_zero(trig_in.hpc_energy_gev);
+    finite_or_zero(trig_in.emf_energy_fw_gev);
+    finite_or_zero(trig_in.emf_energy_bw_gev);
+    finite_or_zero(trig_in.hcal_energy_gev);
+    finite_or_zero(trig_in.visible_energy_gev);
+    finite_or_zero(trig_in.max_track_p_gev);
+
+    out.trigger_decision = reco::trigger::evaluate_trigger(trig_in);
+  }
 
   return out;
 }

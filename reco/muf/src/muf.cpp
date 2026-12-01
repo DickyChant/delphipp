@@ -3,7 +3,12 @@
 
 #include "delphipp/reco/muf.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::muf {
 
@@ -138,23 +143,33 @@ std::vector<MufSpaceHit> reconstruct_hits(std::span<const MufRawTriplet> triplet
   return hits;
 }
 
+// Port of DELPHI MUF LTD raw blocklet decoding (simana_v94d/src/car/mufana.car:
+// EQINI, EQDQLS, EQDCNF, EQSPAF).
+// Hardware RAWD header: IDET=30[8..15], NENDCP[16..19], 12 sub-blocklet
+// pointers (IWD1[0..16]/NH[17..26]/IDROP[30..31]), ISLOT[16..20], and LTD words
+// ICHAN[14..19] + 14-bit CT[0..13] (bit 23 = LTD marker); compact DELSIM/RAWD
+// words encode ta_raw[0..9], quadrant[10..13], chamber[14..18], layer[19].
 std::vector<MufRawTriplet> unpack_raw_blocklet(std::span<const std::int32_t> words) {
   std::vector<MufRawTriplet> out;
-  if (words.size() < 4) {
-    return out;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
+    // Skip hardware LTD marker words (bit 23 set).
+    if (slice.has_hardware_marker && ((u >> 23) & 1u) != 0u) {
+      continue;
+    }
     const std::uint32_t ta_raw = u & 0x3FFu;
     if (ta_raw == 0u) {
       continue;
     }
     const float ta_ns = static_cast<float>(ta_raw) * 2.0f;
-    const std::int32_t quadrant = static_cast<std::int32_t>((u >> 10) & 0xFu) + 1;
-    const std::int32_t chamber = static_cast<std::int32_t>((u >> 14) & 0x1Fu) % 22 + 1;
-    const std::int32_t layer = static_cast<std::int32_t>((u >> 19) & 1u) + 1;
+    const std::int32_t quadrant =
+        std::clamp(static_cast<std::int32_t>((u >> 10) & 0xFu) + 1,
+                   1, static_cast<std::int32_t>(kNumQuadrants));
+    const std::int32_t chamber =
+        std::clamp(static_cast<std::int32_t>((u >> 14) & 0x1Fu) % 22 + 1, 1, 22);
+    const std::int32_t layer =
+        std::clamp(static_cast<std::int32_t>((u >> 19) & 1u) + 1, 1, 2);
     out.push_back(MufRawTriplet{
         .quadrant = quadrant,
         .chamber = chamber,
