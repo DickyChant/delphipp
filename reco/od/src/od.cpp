@@ -3,29 +3,39 @@
 
 #include "delphipp/reco/od.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <numbers>
+
+#include "delphipp/raw_blocklet_header.hpp"
 
 namespace delphipp::reco::od {
 
+// Port of DELPHI OD HFB raw blocklet decoding (simana_v94d/src/car/odana.car:
+// SUBROUTINE EOUNPK, EOHFBD, EODECO, EODC14, EOT2C).
+// Hardware HFB words encode PLANK[24..28], COL[19..23], LAY[16..18],
+// COD[12..15], and TDC/Z[0..9]; compact DELSIM/RAWD words encode
+// tdc_a[0..7], tdc_c[8..15], layer[16..18], and plank[19..23].
 std::vector<OdTubeHit> unpack_raw_blocklet(std::span<const std::int32_t> words) {
   std::vector<OdTubeHit> hits;
-  if (words.size() < 4) {
-    return hits;
-  }
-  const std::size_t start =
-      (words[0] >= 4 && static_cast<std::size_t>(words[0]) <= words.size()) ? 4u : 0u;
+  const auto slice = delphipp::detail::locate_blocklet_payload(words);
   constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    const std::uint32_t u = static_cast<std::uint32_t>(words[i]);
+  for (const std::int32_t word : slice.payload) {
+    const auto u = static_cast<std::uint32_t>(word);
     const std::uint32_t tdc_a = u & 0xFFu;
     const std::uint32_t tdc_c = (u >> 8) & 0xFFu;
     if (tdc_a == 0u && tdc_c == 0u) {
       continue;
     }
-    const std::int32_t layer = static_cast<std::int32_t>((u >> 16) & 0x7u) % 5 + 1;
-    const std::int32_t plank = static_cast<std::int32_t>((u >> 19) & 0x1Fu) % kNumPlanks + 1;
+    const std::int32_t layer =
+        std::clamp(static_cast<std::int32_t>((u >> 16) & 0x7u) % 5 + 1, 1, 5);
+    const std::int32_t plank =
+        std::clamp(static_cast<std::int32_t>((u >> 19) & 0x1Fu) % kNumPlanks + 1,
+                   1, kNumPlanks);
     const float r_cm = 197.0f + static_cast<float>(layer - 1) * 2.25f;
-    const float phi = (static_cast<float>(plank - 1) + 0.5f) * (kTwoPi / static_cast<float>(kNumPlanks));
+    const float phi =
+        (static_cast<float>(plank - 1) + 0.5f) * (kTwoPi / static_cast<float>(kNumPlanks));
     hits.push_back(OdTubeHit{
         .plank = plank,
         .layer = layer,

@@ -482,7 +482,11 @@ std::map<std::string, std::int32_t> ParsedFzEvent::populate_zebra_store(
     store.set_lq(l + 1, 0);
     store.set_lq(l + 2, 0);
     store.set_iq(l - 5, b.idn);
-    store.set_iq(l - 4, b.idh_raw);
+    std::int32_t idh_host = b.idh_raw;
+    if (b.idh.size() == 4) {
+      std::memcpy(&idh_host, b.idh.data(), 4);
+    }
+    store.set_iq(l - 4, idh_host);
     store.set_iq(l - 3, nl_alloc);
     store.set_iq(l - 2, std::min(b.ns, nl_alloc));
     store.set_iq(l - 1, nd_alloc);
