@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <bit>
-#include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <vector>
 
@@ -68,6 +68,20 @@ delphipp::io::ParsedZebraBank make_bank(const char idh[4],
 }
 
 }  // namespace
+
+namespace {
+
+void check_cond(bool cond, const char* expr, int line) {
+  if (!cond) {
+    std::cerr << "test_reco_pipeline FAILED at line " << line << ": "
+              << expr << '\n';
+    std::abort();
+  }
+}
+
+}  // namespace
+
+#define CHECK(expr) check_cond((expr), #expr, __LINE__)
 
 int main() {
   using namespace delphipp;
@@ -141,7 +155,7 @@ int main() {
     auto p_tof = make_bank("RTOF", 330, 5, 5, {0, 0, 0, 0, 320}, {15, 0});
 
     auto b_hof = make_bank("RAWD", 340, 0, 0, {},
-        {8, 0, (22 << 8) | (1 << 16), 0, 0, 1, 0, 0, 0});
+        {8, (22 << 8) | (1 << 16), 0, 0, 1, 0, 0, 0});
     auto p_hof = make_bank("RHOF", 350, 5, 5, {0, 0, 0, 0, 340}, {15, 0});
 
     auto b_mub = make_bank("RAWD", 360, 0, 0, {},
@@ -195,37 +209,37 @@ int main() {
     };
 
     const auto out = pipe.reconstruct_event(raw_ev);
-    assert(out.run == -47014);
-    assert(out.event == 7);
-    assert(out.hof_hits == 1);
-    assert(out.raw_blocklets == 18);
+    CHECK(out.run == -47014);
+    CHECK(out.event == 7);
+    CHECK(out.hof_hits == 1);
+    CHECK(out.raw_blocklets == 18);
     for (const char* det : {"VD", "ID", "TPC", "OD", "FCA", "FCB", "HPC", "EMF",
                             "HAC", "SAT", "LUM", "TOF", "HOF", "MUB", "MUF",
                             "MUS", "RIB", "RIF"}) {
-      assert(out.detector_blocklet_counts.at(det) == 1);
+      CHECK(out.detector_blocklet_counts.at(det) == 1);
     }
-    assert(out.kalman_refits >= 1);
-    assert(out.tracks_after_ambiguity >= 1);
-    assert(out.tanagra.tkr_count() >= 1);
+    CHECK(out.kalman_refits >= 1);
+    CHECK(out.tracks_after_ambiguity >= 1);
+    CHECK(out.tanagra.tkr_count() >= 1);
     bool has_charged = false;
     bool has_neutral = false;
     for (const auto& ptcl : out.dst_event.particles) {
       if (ptcl.charge != 0) has_charged = true;
       if (ptcl.charge == 0) has_neutral = true;
     }
-    assert(has_charged && has_neutral);
-    assert(std::isfinite(out.dst_event.visible_energy_gev));
-    assert(out.dst_event.visible_energy_gev > 5.0f);
-    assert(!out.jets.empty());
-    assert(std::isfinite(out.event_shape.thrust));
-    assert(out.event_shape.thrust >= 0.5f && out.event_shape.thrust <= 1.0f);
-    assert(std::isfinite(out.event_shape.y_cut_3to2));
-    assert(std::isfinite(out.btag_result.p_event_btag));
-    assert(out.btag_result.p_event_btag > 0.0f && out.btag_result.p_event_btag <= 1.0f);
-    assert(out.trigger_decision.t1.id_od);
-    assert(out.trigger_decision.t1.t1_accept);
-    assert(out.trigger_decision.t2.t2_accept);
-    assert(out.trigger_decision.t3_accept);
+    CHECK(has_charged && has_neutral);
+    CHECK(std::isfinite(out.dst_event.visible_energy_gev));
+    CHECK(out.dst_event.visible_energy_gev > 5.0f);
+    CHECK(!out.jets.empty());
+    CHECK(std::isfinite(out.event_shape.thrust));
+    CHECK(out.event_shape.thrust >= 0.5f && out.event_shape.thrust <= 1.0f);
+    CHECK(std::isfinite(out.event_shape.y_cut_3to2));
+    CHECK(std::isfinite(out.btag_result.p_event_btag));
+    CHECK(out.btag_result.p_event_btag > 0.0f && out.btag_result.p_event_btag <= 1.0f);
+    CHECK(out.trigger_decision.t1.id_od);
+    CHECK(out.trigger_decision.t1.t1_accept);
+    CHECK(out.trigger_decision.t2.t2_accept);
+    CHECK(out.trigger_decision.t3_accept);
   }
 
   // 2. DST event: ambiguity conflict between two charged PA candidates sharing TK=77 + 1 neutral
@@ -239,15 +253,15 @@ int main() {
     dst_ev.banks.push_back(make_pa(88, -2.0f, 0.0f, 4.0f, 4.47f, 0.0f));
 
     const auto out = pipe.reconstruct_event(dst_ev);
-    assert(out.tracks_before_ambiguity == 2);
-    assert(out.tracks_after_ambiguity == 1);
-    assert(out.tanagra.tkr_count() == 1);
-    assert(out.dst_event.particles.size() == 2);
-    assert(out.dst_event.visible_energy_gev > 19.0f);
-    assert(!out.jets.empty());
-    assert(std::isfinite(out.event_shape.thrust));
-    assert(std::isfinite(out.btag_result.p_event_btag));
-    assert(!out.trigger_decision.t4_accept);
+    CHECK(out.tracks_before_ambiguity == 2);
+    CHECK(out.tracks_after_ambiguity == 1);
+    CHECK(out.tanagra.tkr_count() == 1);
+    CHECK(out.dst_event.particles.size() == 2);
+    CHECK(out.dst_event.visible_energy_gev > 19.0f);
+    CHECK(!out.jets.empty());
+    CHECK(std::isfinite(out.event_shape.thrust));
+    CHECK(std::isfinite(out.btag_result.p_event_btag));
+    CHECK(!out.trigger_decision.t4_accept);
   }
 
   // 3. DELSIM SIM_ truth record (SP vertex + ST tracks)
@@ -286,16 +300,16 @@ int main() {
     sim_ev.banks.push_back(make_bank("ST  ", 0, 5, 1, {}, st_beam));
 
     const auto out = pipe.reconstruct_event(sim_ev);
-    assert(out.dst_event.particles.size() == 1);
-    assert(out.dst_event.particles[0].charge == -1);
-    assert(std::isfinite(out.dst_event.visible_energy_gev));
-    assert(std::fabs(out.dst_event.visible_energy_gev - 23.85f) < 0.5f);
-    assert(out.jets.size() == 1);
-    assert(std::isfinite(out.event_shape.thrust));
-    assert(std::isfinite(out.btag_result.p_event_btag));
+    CHECK(out.dst_event.particles.size() == 1);
+    CHECK(out.dst_event.particles[0].charge == -1);
+    CHECK(std::isfinite(out.dst_event.visible_energy_gev));
+    CHECK(std::fabs(out.dst_event.visible_energy_gev - 23.85f) < 0.5f);
+    CHECK(out.jets.size() == 1);
+    CHECK(std::isfinite(out.event_shape.thrust));
+    CHECK(std::isfinite(out.btag_result.p_event_btag));
     const std::string dj = out.dst_event.to_json();
-    assert(dj.find("inf") == std::string::npos);
-    assert(dj.find("nan") == std::string::npos);
+    CHECK(dj.find("inf") == std::string::npos);
+    CHECK(dj.find("nan") == std::string::npos);
   }
 
   // 4. Relocated DTOP -> PV (reco status=0 & sim status=8) -> PA linear chains
@@ -324,13 +338,13 @@ int main() {
 
     dtop_ev.banks = {pa1, pa2, pa_sim, pv_reco, pv_sim, dtop};
     const auto out = pipe.reconstruct_event(dtop_ev);
-    assert(out.dst_event.particles.size() == 2);
-    assert(out.tracks_after_ambiguity == 2);
-    assert(std::fabs(out.dst_event.visible_energy_gev - 15.0f) < 0.2f);
-    assert(out.jets.size() == 2);
-    assert(std::isfinite(out.event_shape.thrust));
-    assert(std::isfinite(out.btag_result.p_event_btag));
-    assert(out.btag_result.num_selected_tracks == 2);
+    CHECK(out.dst_event.particles.size() == 2);
+    CHECK(out.tracks_after_ambiguity == 2);
+    CHECK(std::fabs(out.dst_event.visible_energy_gev - 15.0f) < 0.2f);
+    CHECK(out.jets.size() == 2);
+    CHECK(std::isfinite(out.event_shape.thrust));
+    CHECK(std::isfinite(out.btag_result.p_event_btag));
+    CHECK(out.btag_result.num_selected_tracks == 2);
   }
 
   // 5. Displaced V0 (K_S^0 -> pi+ pi-) + Bhabha STC T1-T4 trigger acceptance
@@ -373,18 +387,18 @@ int main() {
          static_cast<std::int32_t>((1u << 20) | (8u << 16) | (2u << 12) | 800u)}));
 
     const auto out = pipe.reconstruct_event(v0_ev);
-    assert(out.v0_candidates.size() == 1);
-    assert(out.v0_candidates[0].best_hypothesis == reco::tracking::V0Hypothesis::KShort);
-    assert(std::isfinite(out.v0_candidates[0].mass_kshort_gev));
-    assert(!out.jets.empty());
-    assert(std::isfinite(out.event_shape.thrust));
-    assert(std::isfinite(out.btag_result.p_event_btag));
-    assert(out.trigger_decision.t1.sat_bhabha);
-    assert(out.trigger_decision.t1.t1_accept);
-    assert(out.trigger_decision.t2.t2_accept);
-    assert(out.trigger_decision.t3_accept);
-    assert(out.trigger_decision.t4_accept);
-    assert(reco::trigger::has_stream(
+    CHECK(out.v0_candidates.size() == 1);
+    CHECK(out.v0_candidates[0].best_hypothesis == reco::tracking::V0Hypothesis::KShort);
+    CHECK(std::isfinite(out.v0_candidates[0].mass_kshort_gev));
+    CHECK(!out.jets.empty());
+    CHECK(std::isfinite(out.event_shape.thrust));
+    CHECK(std::isfinite(out.btag_result.p_event_btag));
+    CHECK(out.trigger_decision.t1.sat_bhabha);
+    CHECK(out.trigger_decision.t1.t1_accept);
+    CHECK(out.trigger_decision.t2.t2_accept);
+    CHECK(out.trigger_decision.t3_accept);
+    CHECK(out.trigger_decision.t4_accept);
+    CHECK(reco::trigger::has_stream(
         out.trigger_decision.streams, reco::trigger::PhysicsStream::Bhabha));
   }
 
