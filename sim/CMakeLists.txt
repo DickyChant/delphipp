@@ -4,6 +4,7 @@
 add_library(delphipp_sim STATIC
   src/sim_core.cpp
   src/tracker_sim.cpp
+  src/fz_event_writer.cpp
 )
 add_library(delphipp::sim ALIAS delphipp_sim)
 

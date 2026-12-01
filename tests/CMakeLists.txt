@@ -129,3 +129,19 @@ target_link_libraries(test_fastbus_bitfields
     delphipp::reco::sat
 )
 add_test(NAME fastbus_bitfields COMMAND test_fastbus_bitfields)
+
+add_executable(test_sim_cli_roundtrip test_sim_cli_roundtrip.cpp)
+target_link_libraries(test_sim_cli_roundtrip
+  PRIVATE
+    delphipp::sim
+    delphipp::sim::calo_pid
+    delphipp::pipeline
+    delphipp::io
+)
+target_compile_features(test_sim_cli_roundtrip PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(test_sim_cli_roundtrip PRIVATE /W4)
+else()
+  target_compile_options(test_sim_cli_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME sim_cli_roundtrip COMMAND test_sim_cli_roundtrip)
