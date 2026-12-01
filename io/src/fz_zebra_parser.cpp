@@ -482,7 +482,12 @@ std::map<std::string, std::int32_t> ParsedFzEvent::populate_zebra_store(
     store.set_lq(l + 1, 0);
     store.set_lq(l + 2, 0);
     store.set_iq(l - 5, b.idn);
-    store.set_iq(l - 4, b.idh_raw);
+    // Store views interpret the bank name as four characters in host byte order.
+    std::int32_t idh_word = b.idh_raw;
+    if (b.idh.size() == sizeof(idh_word)) {
+      std::memcpy(&idh_word, b.idh.data(), sizeof(idh_word));
+    }
+    store.set_iq(l - 4, idh_word);
     store.set_iq(l - 3, nl_alloc);
     store.set_iq(l - 2, std::min(b.ns, nl_alloc));
     store.set_iq(l - 1, nd_alloc);
