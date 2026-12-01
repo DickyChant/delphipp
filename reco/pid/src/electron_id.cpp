@@ -418,7 +418,7 @@ ElectronIdResult identify_electron(const ElectronIdInput& input) noexcept {
   const bool very_loose =
       (eop > 0.3) || (has_dedx && input.tpc_dedx > 1.3f && res.prob_dedx_electron > 0.05f) ||
       (has_rich && res.prob_rich_electron > 0.55f);
-  if (!very_loose) {
+  if (!very_loose || !hcal_clean) {
     return res;
   }
   res.tag = ElectronTag::VeryLoose;

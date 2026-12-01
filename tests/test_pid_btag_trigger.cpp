@@ -213,7 +213,12 @@ int main() {
         .is_simulation = false,
     };
     const auto kaon_res = pid::identify_hadron(kaon_in);
-    CHECK(kaon_res.dedx_quality == 4);
+    // Per Fortran BBDXER (dedxid.car lines 1159-1181), 160 wires at gap=0.4 cm
+    // and minimum-ionizing dE/dx yields rel ~ 0.084 in [0.07, 0.09) -> quality 2.
+    CHECK(kaon_res.dedx_quality == 2);
+    std::int32_t q4 = -1;
+    (void)pid::expected_dedx_error(1.50f, 180, 0.68f, false, &q4);
+    CHECK(q4 == 4);
     CHECK(kaon_res.best_species == rich::Species::Kaon);
     CHECK(kaon_res.prob_kaon_vs_pion > 0.90f);
     CHECK(kaon_res.kaon_tag == 3);
