@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <iostream>
 #include <numbers>
 #include <optional>
@@ -18,6 +18,19 @@
 #include "delphipp/reco/rich.hpp"
 #include "delphipp/reco/trigger/trigger.hpp"
 #include "delphipp/reco/vertex_fitter.hpp"
+
+namespace {
+
+void require(bool cond, const char* expr) {
+  if (!cond) {
+    std::cerr << "Check failed: " << expr << '\n';
+    std::abort();
+  }
+}
+
+}  // namespace
+
+#define CHECK(expr) require((expr), #expr)
 
 int main() {
   using namespace delphipp;
@@ -57,11 +70,11 @@ int main() {
         .is_conversion_veto = false,
     };
     const auto ele_res = pid::identify_electron(ele_in);
-    assert(ele_res.passes_track_match);
-    assert(std::fabs(ele_res.e_over_p - (e_hpc / p_ele)) < 1e-4f);
-    assert(ele_res.hpc_profile_chi2 >= 0.0f && ele_res.hpc_profile_chi2 < 10.0f);
-    assert(ele_res.prob_combined > 0.15f);
-    assert(ele_res.tag == pid::ElectronTag::Tight);
+    CHECK(ele_res.passes_track_match);
+    CHECK(std::fabs(ele_res.e_over_p - (e_hpc / p_ele)) < 1e-4f);
+    CHECK(ele_res.hpc_profile_chi2 >= 0.0f && ele_res.hpc_profile_chi2 < 10.0f);
+    CHECK(ele_res.prob_combined > 0.15f);
+    CHECK(ele_res.tag == pid::ElectronTag::Tight);
 
     // Charged pion at 15 GeV/c with hadronic HCAL energy and flat HPC leakage
     const float p_pi = 15.0f;
@@ -86,8 +99,8 @@ int main() {
         .is_conversion_veto = false,
     };
     const auto pi_res = pid::identify_electron(pi_in);
-    assert(pi_res.tag == pid::ElectronTag::None);
-    assert(pi_res.prob_combined < 0.01f);
+    CHECK(pi_res.tag == pid::ElectronTag::None);
+    CHECK(pi_res.prob_combined < 0.01f);
   }
 
   // =========================================================================
@@ -97,8 +110,8 @@ int main() {
     const std::array<float, 4> res_cm = {0.10f, -0.15f, 0.12f, -0.08f};
     const std::array<float, 4> err_cm = {0.40f, 0.40f, 0.40f, 0.40f};
     const auto chi2_sum = pid::compute_muon_hit_chi2(res_cm, err_cm, 2.4f, 4);
-    assert(chi2_sum.chi2_total_pdf < 2.0f);
-    assert(chi2_sum.chi2_extrap_pdf < 3.0f);
+    CHECK(chi2_sum.chi2_total_pdf < 2.0f);
+    CHECK(chi2_sum.chi2_extrap_pdf < 3.0f);
 
     const pid::MuonIdInput mu_barrel{
         .momentum_gev = 45.6f,
@@ -113,10 +126,10 @@ int main() {
         .apply_hcal_mip_veto = true,
     };
     const auto mu_res = pid::identify_muon(mu_barrel);
-    assert(mu_res.has_outer_hit);
-    assert(mu_res.passes_hcal_mip_veto);
-    assert(mu_res.hcal_veto_rv < 1.0f);
-    assert(mu_res.tag == pid::MuonTag::Tight);
+    CHECK(mu_res.has_outer_hit);
+    CHECK(mu_res.passes_hcal_mip_veto);
+    CHECK(mu_res.hcal_veto_rv < 1.0f);
+    CHECK(mu_res.tag == pid::MuonTag::Tight);
 
     // Forward muon (MUF) Standard tag
     const pid::MuonIdInput mu_fwd{
@@ -132,9 +145,9 @@ int main() {
         .apply_hcal_mip_veto = true,
     };
     const auto muf_res = pid::identify_muon(mu_fwd);
-    assert(muf_res.has_outer_hit);
-    assert(muf_res.passes_hcal_mip_veto);
-    assert(muf_res.tag == pid::MuonTag::Standard);
+    CHECK(muf_res.has_outer_hit);
+    CHECK(muf_res.passes_hcal_mip_veto);
+    CHECK(muf_res.tag == pid::MuonTag::Standard);
 
     // Punchthrough pion: hits MUB chambers with small chi2 but showers in HCAL
     const pid::MuonIdInput punch_pi{
@@ -150,9 +163,9 @@ int main() {
         .apply_hcal_mip_veto = true,
     };
     const auto punch_res = pid::identify_muon(punch_pi);
-    assert(!punch_res.passes_hcal_mip_veto);
-    assert(punch_res.hcal_veto_rv > 1.0f);
-    assert(punch_res.tag == pid::MuonTag::VeryLoose);
+    CHECK(!punch_res.passes_hcal_mip_veto);
+    CHECK(punch_res.hcal_veto_rv > 1.0f);
+    CHECK(punch_res.tag == pid::MuonTag::VeryLoose);
   }
 
   // =========================================================================
@@ -163,14 +176,14 @@ int main() {
     const auto bb_pi_07 = pid::bethe_bloch_dedx(0.7f, rich::Species::Pion);
     const auto bb_k_07 = pid::bethe_bloch_dedx(0.7f, rich::Species::Kaon);
     const auto bb_p_07 = pid::bethe_bloch_dedx(0.7f, rich::Species::Proton);
-    assert(bb_p_07.dedx_mip > bb_k_07.dedx_mip);
-    assert(bb_k_07.dedx_mip > bb_pi_07.dedx_mip);
-    assert(bb_pi_07.dedx_mip > 0.9f && bb_pi_07.dedx_mip < 1.25f);
+    CHECK(bb_p_07.dedx_mip > bb_k_07.dedx_mip);
+    CHECK(bb_k_07.dedx_mip > bb_pi_07.dedx_mip);
+    CHECK(bb_pi_07.dedx_mip > 0.9f && bb_pi_07.dedx_mip < 1.25f);
 
     // BBDXID pairwise separation at p = 0.7 GeV/c for a Kaon
     const float p_k_vs_pi = pid::dedx_pairwise_probability(
         0.7f, bb_k_07.dedx_mip, 160, rich::Species::Kaon, rich::Species::Pion);
-    assert(p_k_vs_pi > 0.95f);
+    CHECK(p_k_vs_pi > 0.95f);
 
     // Combined TPC dE/dx + liquid RICH Kaon identification at p = 2.5 GeV/c
     const float p_kaon = 2.5f;
@@ -178,7 +191,7 @@ int main() {
         p_kaon,
         rich::kSpeciesMassGeV[static_cast<std::size_t>(rich::Species::Kaon)],
         rich::kRefractiveIndexLiquid);
-    assert(th_kaon.has_value());
+    CHECK(th_kaon.has_value());
     const auto bb_k_25 = pid::bethe_bloch_dedx(p_kaon, rich::Species::Kaon);
 
     const pid::HadronIdInput kaon_in{
@@ -200,10 +213,10 @@ int main() {
         .is_simulation = false,
     };
     const auto kaon_res = pid::identify_hadron(kaon_in);
-    assert(kaon_res.dedx_quality == 4);
-    assert(kaon_res.best_species == rich::Species::Kaon);
-    assert(kaon_res.prob_kaon_vs_pion > 0.90f);
-    assert(kaon_res.kaon_tag == 3);
+    CHECK(kaon_res.dedx_quality == 4);
+    CHECK(kaon_res.best_species == rich::Species::Kaon);
+    CHECK(kaon_res.prob_kaon_vs_pion > 0.90f);
+    CHECK(kaon_res.kaon_tag == 3);
 
     // Combined TPC dE/dx + liquid RICH Proton identification at p = 3.0 GeV/c
     const float p_prot = 3.0f;
@@ -211,7 +224,7 @@ int main() {
         p_prot,
         rich::kSpeciesMassGeV[static_cast<std::size_t>(rich::Species::Proton)],
         rich::kRefractiveIndexLiquid);
-    assert(th_prot.has_value());
+    CHECK(th_prot.has_value());
     const auto bb_p_30 = pid::bethe_bloch_dedx(p_prot, rich::Species::Proton);
 
     const pid::HadronIdInput prot_in{
@@ -233,10 +246,10 @@ int main() {
         .is_simulation = false,
     };
     const auto prot_res = pid::identify_hadron(prot_in);
-    assert(prot_res.best_species == rich::Species::Proton);
-    assert(prot_res.prob_proton_vs_pion > 0.90f);
-    assert(prot_res.prob_proton_vs_kaon > 0.85f);
-    assert(prot_res.proton_tag == 3);
+    CHECK(prot_res.best_species == rich::Species::Proton);
+    CHECK(prot_res.prob_proton_vs_pion > 0.90f);
+    CHECK(prot_res.prob_proton_vs_kaon > 0.85f);
+    CHECK(prot_res.proton_tag == 3);
   }
 
   // =========================================================================
@@ -271,9 +284,9 @@ int main() {
          .sigma_rphi_cm = 0.0035f, .sigma_z_cm = 0.0070f, .n_vd_rphi = 3, .n_vd_z = 2, .jet_axis = jet2},
     };
     const auto prompt_res = pid::evaluate_event_btag(prompt_tracks, pv, thrust, bcfg);
-    assert(prompt_res.num_selected_tracks == 6);
-    assert(prompt_res.p_event_btag > 0.1f);
-    assert(prompt_res.p_event_all > 0.1f);
+    CHECK(prompt_res.num_selected_tracks == 6);
+    CHECK(prompt_res.p_event_btag > 0.1f);
+    CHECK(prompt_res.p_event_all > 0.1f);
 
     // Displaced b-jet event: secondary vertices at x = +0.25 cm (jet1) and x = -0.25 cm (jet2)
     auto make_displaced_track = [&](float vx_dec, float phi0, float theta,
@@ -300,13 +313,13 @@ int main() {
          .sigma_rphi_cm = 0.0035f, .sigma_z_cm = 0.0070f, .n_vd_rphi = 3, .n_vd_z = 2, .jet_axis = jet2},
     };
     const auto bjet_res = pid::evaluate_event_btag(bjet_tracks, pv, thrust, bcfg);
-    assert(bjet_res.num_selected_tracks == 6);
-    assert(bjet_res.num_positive_tracks >= 5);
-    assert(bjet_res.tracks[0].significance_3d > 5.0f);
-    assert(bjet_res.tracks[3].significance_3d > 5.0f);
-    assert(bjet_res.p_event_btag < 1.0e-3f);
-    assert(bjet_res.p_hemisphere_btag[0] < 1.0e-3f);
-    assert(bjet_res.p_hemisphere_btag[1] < 1.0e-3f);
+    CHECK(bjet_res.num_selected_tracks == 6);
+    CHECK(bjet_res.num_positive_tracks >= 5);
+    CHECK(bjet_res.tracks[0].significance_3d > 5.0f);
+    CHECK(bjet_res.tracks[3].significance_3d > 5.0f);
+    CHECK(bjet_res.p_event_btag < 1.0e-3f);
+    CHECK(bjet_res.p_hemisphere_btag[0] < 1.0e-3f);
+    CHECK(bjet_res.p_hemisphere_btag[1] < 1.0e-3f);
   }
 
   // =========================================================================
@@ -330,15 +343,15 @@ int main() {
     had_in.max_track_p_gev = 19.0f;
 
     const auto had_dec = trig::evaluate_trigger(had_in);
-    assert(had_dec.t1.id_od);
-    assert(had_dec.t1.t1_accept);
-    assert(had_dec.t2.tpc_confirm);
-    assert(had_dec.t2.hcal_confirm);
-    assert(had_dec.t2.t2_accept);
-    assert(had_dec.t3_accept);
-    assert(had_dec.t4_accept);
-    assert(trig::has_stream(had_dec.streams, trig::PhysicsStream::HadronicZ));
-    assert(had_dec.primary_stream == trig::PhysicsStream::HadronicZ);
+    CHECK(had_dec.t1.id_od);
+    CHECK(had_dec.t1.t1_accept);
+    CHECK(had_dec.t2.tpc_confirm);
+    CHECK(had_dec.t2.hcal_confirm);
+    CHECK(had_dec.t2.t2_accept);
+    CHECK(had_dec.t3_accept);
+    CHECK(had_dec.t4_accept);
+    CHECK(trig::has_stream(had_dec.streams, trig::PhysicsStream::HadronicZ));
+    CHECK(had_dec.primary_stream == trig::PhysicsStream::HadronicZ);
 
     // 5b. Dilepton Z -> mu+ mu-
     trig::TriggerDetectorInput dimu_in{};
@@ -357,14 +370,14 @@ int main() {
     dimu_in.max_track_p_gev = 45.6f;
 
     const auto dimu_dec = trig::evaluate_trigger(dimu_in);
-    assert(dimu_dec.t1.mub_coinc);
-    assert(dimu_dec.t1.t1_accept);
-    assert(dimu_dec.t2.mub_confirm);
-    assert(dimu_dec.t2.t2_accept);
-    assert(dimu_dec.t3_accept);
-    assert(dimu_dec.t4_accept);
-    assert(trig::has_stream(dimu_dec.streams, trig::PhysicsStream::Dilepton));
-    assert(!trig::has_stream(dimu_dec.streams, trig::PhysicsStream::HadronicZ));
+    CHECK(dimu_dec.t1.mub_coinc);
+    CHECK(dimu_dec.t1.t1_accept);
+    CHECK(dimu_dec.t2.mub_confirm);
+    CHECK(dimu_dec.t2.t2_accept);
+    CHECK(dimu_dec.t3_accept);
+    CHECK(dimu_dec.t4_accept);
+    CHECK(trig::has_stream(dimu_dec.streams, trig::PhysicsStream::Dilepton));
+    CHECK(!trig::has_stream(dimu_dec.streams, trig::PhysicsStream::HadronicZ));
 
     // 5c. Bhabha (barrel HPC + SAT luminosity)
     trig::TriggerDetectorInput bhabha_in{};
@@ -382,19 +395,19 @@ int main() {
     bhabha_in.max_track_p_gev = 45.0f;
 
     const auto bhabha_dec = trig::evaluate_trigger(bhabha_in);
-    assert(bhabha_dec.t1.hpc_bb);
-    assert(bhabha_dec.t2.hpc_confirm);
-    assert(bhabha_dec.t4_accept);
-    assert(trig::has_stream(bhabha_dec.streams, trig::PhysicsStream::Bhabha));
+    CHECK(bhabha_dec.t1.hpc_bb);
+    CHECK(bhabha_dec.t2.hpc_confirm);
+    CHECK(bhabha_dec.t4_accept);
+    CHECK(trig::has_stream(bhabha_dec.streams, trig::PhysicsStream::Bhabha));
 
     trig::TriggerDetectorInput sat_in{};
     sat_in.sat_bhabha_coincidence = true;
     sat_in.visible_energy_gev = 89.0f;
     const auto sat_dec = trig::evaluate_trigger(sat_in);
-    assert(sat_dec.t1.sat_bhabha);
-    assert(sat_dec.t2.emf_sat_confirm);
-    assert(sat_dec.t4_accept);
-    assert(trig::has_stream(sat_dec.streams, trig::PhysicsStream::Bhabha));
+    CHECK(sat_dec.t1.sat_bhabha);
+    CHECK(sat_dec.t2.emf_sat_confirm);
+    CHECK(sat_dec.t4_accept);
+    CHECK(trig::has_stream(sat_dec.streams, trig::PhysicsStream::Bhabha));
 
     // 5d. GammaGamma (soft two-photon event)
     trig::TriggerDetectorInput gaga_in{};
@@ -409,11 +422,11 @@ int main() {
     gaga_in.max_track_p_gev = 2.5f;
 
     const auto gaga_dec = trig::evaluate_trigger(gaga_in);
-    assert(gaga_dec.t1.t1_accept);
-    assert(gaga_dec.t2.t2_accept);
-    assert(gaga_dec.t3_accept);
-    assert(gaga_dec.t4_accept);
-    assert(trig::has_stream(gaga_dec.streams, trig::PhysicsStream::GammaGamma));
+    CHECK(gaga_dec.t1.t1_accept);
+    CHECK(gaga_dec.t2.t2_accept);
+    CHECK(gaga_dec.t3_accept);
+    CHECK(gaga_dec.t4_accept);
+    CHECK(trig::has_stream(gaga_dec.streams, trig::PhysicsStream::GammaGamma));
 
     // 5e. FCA-FCB forward trigger (fcabtrig.car T1 & T2 sum in [93, 100])
     trig::TriggerDetectorInput fcab_in{};
@@ -428,21 +441,21 @@ int main() {
     fcab_in.visible_energy_gev = 85.0f;
 
     const auto fcab_dec = trig::evaluate_trigger(fcab_in);
-    assert(fcab_dec.fcab.t1_forward > 0);
-    assert(fcab_dec.fcab.t2_forward == 1);
-    assert(fcab_dec.t1.fwd_maj);
-    assert(fcab_dec.t2.fcab_confirm);
-    assert(fcab_dec.t4_accept);
-    assert(trig::has_stream(fcab_dec.streams, trig::PhysicsStream::Bhabha));
+    CHECK(fcab_dec.fcab.t1_forward > 0);
+    CHECK(fcab_dec.fcab.t2_forward == 1);
+    CHECK(fcab_dec.t1.fwd_maj);
+    CHECK(fcab_dec.t2.fcab_confirm);
+    CHECK(fcab_dec.t4_accept);
+    CHECK(trig::has_stream(fcab_dec.streams, trig::PhysicsStream::Bhabha));
 
     // 5f. Noise rejection (uncoincident single hit)
     trig::TriggerDetectorInput noise_in{};
     noise_in.id_hits = 1;
     const auto noise_dec = trig::evaluate_trigger(noise_in);
-    assert(!noise_dec.t1.t1_accept);
-    assert(!noise_dec.t2.t2_accept);
-    assert(!noise_dec.t3_accept);
-    assert(!noise_dec.t4_accept);
+    CHECK(!noise_dec.t1.t1_accept);
+    CHECK(!noise_dec.t2.t2_accept);
+    CHECK(!noise_dec.t3_accept);
+    CHECK(!noise_dec.t4_accept);
   }
 
   std::cout << "test_pid_btag_trigger: PASS\n";
