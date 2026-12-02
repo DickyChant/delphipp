@@ -34,7 +34,7 @@ C I/O type 1 is intentional, as the comparison never decodes floats.
          IQ(LD+3)=INT(Z'FFFFFFFF')
          IQ(LD+4)=INT(Z'7FA12345')
          CALL MZBOOK(IX,LP,LR,-8,'TPC ',5,5,0,2,0)
-         CALL MZBOOK(IX,LD,LP,-5,'RAWD',0,0,4100,1,0)
+         CALL MZBOOK(IX,LD,LP,-5,'HPAD',0,0,4100,1,0)
          DO J=1,4100
             IQ(LD+J)=IEOR(INT(Z'80000000'),I*10000+J)
          ENDDO

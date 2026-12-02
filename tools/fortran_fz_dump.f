@@ -23,13 +23,13 @@ C
       INTEGER IXSTOR, LUN, LREC, ISTAT, NUH, NEVT, NBANK, ND, NL, NS
       INTEGER L, J, LL, NRUN, IEVT, NARGS, NTRY, FLEN, HANDL
       INTEGER LPV, LPA, NMOD, IP1, NPA, NCHG, NNEU, LRAW, LPMB, LRD
-      INTEGER NRAWD, NPMB, IPMB, IRD, K
+      INTEGER NRAWD, NPMB, IPMB, IRD, K, IC
       LOGICAL DUMP_WORDS, READ_ERROR
       REAL PX, PY, PZ, EN, CH, PT, PMAG, SUMP, SUME
       INTEGER IUHEAD(4000)
       CHARACTER*256 FNAME
       CHARACTER*32 CLREC
-      CHARACTER*4 CHIDH, CHSUB
+      CHARACTER*4 CHIDH, CHSUB, CHLEAF
 
       NARGS = IARGC()
       IF (NARGS .LT. 1) THEN
@@ -219,9 +219,11 @@ C
                               IF (IQ(LRD - 1) .GE. 2) THEN
                                  NRAWD = NRAWD + 1
                                  IF (DUMP_WORDS) THEN
-                                    WRITE(*,'(A,4(1X,I0))',
+                                    CALL UHTOC(IQ(LRD-4),4,CHLEAF,4)
+                                    WRITE(*,'(A,4(1X,I0),1X,4Z2.2)',
      +                                   ADVANCE='NO') 'RAWD_BANK',
-     +                                   J, IPMB, IRD, IQ(LRD - 1)
+     +                                   J, IPMB, IRD, IQ(LRD - 1),
+     +                                   (ICHAR(CHLEAF(IC:IC)),IC=1,4)
                                     DO K = 1, IQ(LRD - 1)
                                        WRITE(*,'(1X,Z8.8)',
      +                                      ADVANCE='NO') IQ(LRD + K)
