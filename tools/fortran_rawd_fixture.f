@@ -41,6 +41,7 @@ C I/O type 1 is intentional, as the comparison never decodes floats.
          DO J=1,9
             IU(J)=0
          ENDDO
+         IU(4)=1
          IU(6)=-47014
          IU(9)=I
          CALL FZOUT(11,IX,LT,1,' ',2,9,IU)

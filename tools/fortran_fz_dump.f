@@ -23,7 +23,7 @@ C
       INTEGER IXSTOR, LUN, LREC, ISTAT, NUH, NEVT, NBANK, ND, NL, NS
       INTEGER L, J, LL, NRUN, IEVT, NARGS, NTRY, FLEN, HANDL
       INTEGER LPV, LPA, NMOD, IP1, NPA, NCHG, NNEU, LRAW, LPMB, LRD
-      INTEGER NRAWD, NPMB, IPMB, IRD, K, IC
+      INTEGER NRAWD, NPMB, IPMB, IRD, K, IC, NTOP, IDAS
       LOGICAL DUMP_WORDS, READ_ERROR
       REAL PX, PY, PZ, EN, CH, PT, PMAG, SUMP, SUME
       INTEGER IUHEAD(4000)
@@ -76,6 +76,7 @@ C
 
       READ_ERROR = .FALSE.
       NEVT = 0
+      NTOP = 0
  10   CONTINUE
          NUH = 4000
          LSUP = 0
@@ -198,8 +199,11 @@ C
      +           '    BANK_STAT npa=', NPA, ' nchg=', NCHG,
      +           ' nneu=', NNEU, ' sum_e=', SUME, ' sum_p=', SUMP
          ELSEIF (CHIDH .EQ. 'TOP ') THEN
-            IF (DUMP_WORDS) WRITE(*,'(A,2(1X,I0))')
-     +           'RAWD_EVENT', NRUN, IEVT
+            NTOP = NTOP + 1
+            IDAS = -1
+            IF (NUH .GE. 9) IDAS = IUHEAD(4)
+            IF (DUMP_WORDS) WRITE(*,'(A,4(1X,I0))')
+     +           'RAWD_EVENT', NTOP, NRUN, IEVT, IDAS
             LRAW = LQ(LSUP - 1)
             NRAWD = 0
             NPMB = 0

@@ -15,7 +15,7 @@
 
 namespace {
 
-void dump_rawd(const delphipp::io::ParsedFzEvent& event) {
+void dump_rawd(const delphipp::io::ParsedFzEvent& event, std::size_t ordinal) {
   std::size_t capacity = 1024;
   for (const auto& b : event.banks) {
     capacity += static_cast<std::size_t>(b.nl) + b.iwords.size() + 40;
@@ -25,7 +25,9 @@ void dump_rawd(const delphipp::io::ParsedFzEvent& event) {
   const auto heads = event.populate_zebra_store(store);
   const auto top = heads.at("TOP ");
   const auto raw = store.bank_nl(top) >= 1 ? store.bank_link(top, 1) : 0;
-  std::cout << "RAWD_EVENT " << event.run_number << ' ' << event.event_number << '\n';
+  const auto das_type = event.user_header.size() >= 9 ? event.user_header[3] : -1;
+  std::cout << "RAWD_EVENT " << ordinal << ' ' << event.run_number << ' '
+            << event.event_number << ' ' << das_type << '\n';
   if (raw <= 0) {
     return;
   }
@@ -108,14 +110,13 @@ int main(int argc, char** argv) {
     if (!result.detected_zebra_fz) {
       throw std::runtime_error("Input is not a CERNLIB FZ stream");
     }
-    bool saw_top = false;
+    std::size_t top_records = 0;
     for (const auto& event : result.events) {
       if (event.top_bank == "TOP ") {
-        dump_rawd(event);
-        saw_top = true;
+        dump_rawd(event, ++top_records);
       }
     }
-    if (!saw_top || !std::cout) {
+    if (top_records == 0 || !std::cout) {
       throw std::runtime_error("No TOP records or output write failed");
     }
   } catch (const std::exception& error) {

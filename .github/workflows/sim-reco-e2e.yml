@@ -268,6 +268,8 @@ jobs:
           cp "$PWD"/sim_out/fortran_*.txt "$PWD/e2e_reports/" 2>/dev/null || true
 
       - name: Check RAWD payload bits against CERNLIB FZIN
+        env:
+          EXPECTED_MAIN: ${{ github.event.inputs.nevents || '10' }}
         if: ${{ !cancelled() && steps.fortran_reference.outcome == 'success' }}
         run: |
           set -euo pipefail
@@ -278,6 +280,7 @@ jobs:
           ./build/apps/delphipp_fz_words sim_out/simana.fadsim > e2e_reports/cpp_rawd_words.txt
           python3 tools/compare_rawd_words.py \
             e2e_reports/fortran_simana.fadsim.txt e2e_reports/cpp_rawd_words.txt \
+            --expected-main "$EXPECTED_MAIN" \
             | tee e2e_reports/compare_rawd_words.txt
 
       - name: Compare Fortran and C++ event summaries (counts and tolerances)

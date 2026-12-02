@@ -16,18 +16,24 @@ DECIMAL = re.compile(r"-?[0-9]+")
 def parse_words(text: str, source: str):
     events = {}
     current = None
+    main_keys = set()
     for idx, line in enumerate(text.splitlines(), 1):
         fields = line.split()
         if not fields or not fields[0].startswith("RAWD_"):
             continue
         marker, *data = fields
         try:
-            if marker == "RAWD_EVENT" and len(data) == 2 and all(
+            if marker == "RAWD_EVENT" and len(data) == 4 and all(
                 DECIMAL.fullmatch(x) for x in data
             ):
                 current = tuple(map(int, data))
-                if current in events:
-                    raise ValueError(f"duplicate run/event {current}")
+                ordinal, run, event, record_type = current
+                if ordinal != len(events) + 1:
+                    raise ValueError(f"unexpected TOP ordinal {ordinal}")
+                if record_type == 1:
+                    if (run, event) in main_keys:
+                        raise ValueError(f"duplicate main run/event {(run, event)}")
+                    main_keys.add((run, event))
                 events[current] = {}
             elif marker == "RAWD_BANK" and current is not None and len(data) >= 5:
                 if not all(DECIMAL.fullmatch(x) for x in data[:4]):
@@ -56,7 +62,7 @@ def parse_words(text: str, source: str):
     return events
 
 
-def compare_words(reference: str, candidate: str) -> str:
+def compare_words(reference: str, candidate: str, expected_main=None) -> str:
     ref = parse_words(reference, "CERNLIB")
     cpp = parse_words(candidate, "DELPHI++")
     if ref.keys() != cpp.keys():
@@ -65,12 +71,22 @@ def compare_words(reference: str, candidate: str) -> str:
             f"extra={sorted(cpp.keys() - ref.keys())}"
         )
 
+    main = [(run, event) for _, run, event, kind in ref if kind == 1]
+    if expected_main is not None:
+        expected = [(-47014, event) for event in range(1, expected_main + 1)]
+        if main != expected:
+            raise ValueError(f"generated main-event keys differ: expected={expected}, got={main}")
+        empty = [(run, event) for (_, run, event, kind), banks in ref.items()
+                 if kind == 1 and not banks]
+        if empty:
+            raise ValueError(f"main events have no raw payloads: {empty}")
+
     n_banks = n_words = 0
     for event, ref_banks in ref.items():
         cpp_banks = cpp[event]
         if ref_banks.keys() != cpp_banks.keys():
             raise ValueError(
-                f"run/event {event}: RAWD address coverage differs: "
+                f"TOP (ordinal, run, event, type) {event}: RAWD address coverage differs: "
                 f"missing={sorted(ref_banks.keys() - cpp_banks.keys())}, "
                 f"extra={sorted(cpp_banks.keys() - ref_banks.keys())}"
             )
@@ -78,12 +94,12 @@ def compare_words(reference: str, candidate: str) -> str:
             other_id, other = cpp_banks[address]
             if bank_id != other_id:
                 raise ValueError(
-                    f"run/event {event}, (slot, PMB, leaf) {address}: "
+                    f"TOP (ordinal, run, event, type) {event}, (slot, PMB, leaf) {address}: "
                     f"bank ID differs: CERNLIB={bank_id!r}, DELPHI++={other_id!r}"
                 )
             for offset, (a, b) in enumerate(itertools.zip_longest(words, other), 1):
                 if a != b:
-                    prefix = f"run/event {event}, (slot, PMB, RAWD) {address}, word {offset}"
+                    prefix = f"TOP (ordinal, run, event, type) {event}, (slot, PMB, RAWD) {address}, word {offset}"
                     if a is None or b is None:
                         raise ValueError(f"{prefix}: word count {len(words)} != {len(other)}")
                     raise ValueError(
@@ -91,16 +107,23 @@ def compare_words(reference: str, candidate: str) -> str:
                     )
             n_banks += 1
             n_words += len(words)
-    return f"PASS: {len(ref)} TOP records, {n_banks} raw leaf banks, {n_words} exact 32-bit words."
+    types = {kind: sum(key[3] == kind for key in ref) for kind in sorted({key[3] for key in ref})}
+    return (f"PASS: {len(ref)} TOP records, {n_banks} raw leaf banks, "
+            f"{n_words} exact 32-bit words. DAS types: {types}.")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--expected-main", type=int,
+                        help="require main events 1..N in the hosted DELSIM run -47014")
     args = parser.parse_args()
+    if args.expected_main is not None and args.expected_main < 1:
+        parser.error("--expected-main must be positive")
     try:
-        print(compare_words(args.reference.read_text(), args.candidate.read_text()))
+        print(compare_words(args.reference.read_text(), args.candidate.read_text(),
+                            args.expected_main))
     except (OSError, ValueError) as error:
         print(f"FAIL: {error}")
         return 1
