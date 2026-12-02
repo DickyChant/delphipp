@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 DELPHI++ Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <set>
 #include <string>
@@ -22,6 +22,19 @@
 #include "delphipp/sim/tracker_sim.hpp"
 #include "delphipp/zebra_store.hpp"
 
+namespace {
+
+void require(bool cond, const char* expr) {
+  if (!cond) {
+    std::cerr << "Check failed: " << expr << '\n';
+    std::abort();
+  }
+}
+
+}  // namespace
+
+#define CHECK(expr) require((expr), #expr)
+
 int main() {
   using namespace delphipp;
 
@@ -35,9 +48,9 @@ int main() {
     for (int i = 0; i < kSamples; ++i) {
       const Vec3 va = smear_a.sample();
       const Vec3 vb = smear_b.sample();
-      assert(va == vb);
+      CHECK(va == vb);
       for (float c : va) {
-        assert(std::isfinite(c));
+        CHECK(std::isfinite(c));
       }
       sum_x += va[0];
       sum_y += va[1];
@@ -52,12 +65,12 @@ int main() {
     const double rms_x = std::sqrt(sq_x / kSamples - mean_x * mean_x);
     const double rms_y = std::sqrt(sq_y / kSamples - mean_y * mean_y);
     const double rms_z = std::sqrt(sq_z / kSamples - mean_z * mean_z);
-    assert(std::fabs(mean_x) < 0.003);
-    assert(std::fabs(mean_y) < 0.0003);
-    assert(std::fabs(mean_z) < 0.2);
-    assert(std::fabs(rms_x - 0.015) < 0.003);
-    assert(std::fabs(rms_y - 0.001) < 0.0003);
-    assert(std::fabs(rms_z - 1.0) < 0.2);
+    CHECK(std::fabs(mean_x) < 0.003);
+    CHECK(std::fabs(mean_y) < 0.0003);
+    CHECK(std::fabs(mean_z) < 0.2);
+    CHECK(std::fabs(rms_x - 0.015) < 0.003);
+    CHECK(std::fabs(rms_y - 0.001) < 0.0003);
+    CHECK(std::fabs(rms_z - 1.0) < 0.2);
   }
 
   MagneticField bfield;
@@ -75,7 +88,7 @@ int main() {
         .mass = 0.0f,
         .vertex_cm = {0.0f, 0.0f, 0.0f},
     };
-    assert(sim::step_particle_in_bfield(neutral, bfield, 1ULL).empty());
+    CHECK(sim::step_particle_in_bfield(neutral, bfield, 1ULL).empty());
 
     const sim::SimParticle barrel_pi{
         .pdg = 211,
@@ -89,19 +102,19 @@ int main() {
     };
     const auto hits_a = sim::step_particle_in_bfield(barrel_pi, bfield, 77ULL);
     const auto hits_b = sim::step_particle_in_bfield(barrel_pi, bfield, 77ULL);
-    assert(hits_a.size() == hits_b.size());
+    CHECK(hits_a.size() == hits_b.size());
     std::set<std::string> seen_barrel;
     for (std::size_t i = 0; i < hits_a.size(); ++i) {
-      assert(hits_a[i].det_name == hits_b[i].det_name);
-      assert(hits_a[i].r_cm == hits_b[i].r_cm);
-      assert(hits_a[i].phi_rad == hits_b[i].phi_rad);
-      assert(hits_a[i].z_cm == hits_b[i].z_cm);
-      assert(std::isfinite(hits_a[i].path_x0) && hits_a[i].path_x0 > 0.0f);
-      assert(std::isfinite(hits_a[i].dedx_mev) && hits_a[i].dedx_mev > 0.0f);
+      CHECK(hits_a[i].det_name == hits_b[i].det_name);
+      CHECK(hits_a[i].r_cm == hits_b[i].r_cm);
+      CHECK(hits_a[i].phi_rad == hits_b[i].phi_rad);
+      CHECK(hits_a[i].z_cm == hits_b[i].z_cm);
+      CHECK(std::isfinite(hits_a[i].path_x0) && hits_a[i].path_x0 > 0.0f);
+      CHECK(std::isfinite(hits_a[i].dedx_mev) && hits_a[i].dedx_mev > 0.0f);
       seen_barrel.insert(hits_a[i].det_name);
     }
     for (const char* det : {"VD", "ID", "STW", "TPC", "OD"}) {
-      assert(seen_barrel.contains(det));
+      CHECK(seen_barrel.contains(det));
     }
 
     const float pt_fwd = 3.0f;
@@ -121,8 +134,8 @@ int main() {
     for (const auto& h : fwd_hits) {
       seen_fwd.insert(h.det_name);
     }
-    assert(seen_fwd.contains("FCA"));
-    assert(seen_fwd.contains("FCB"));
+    CHECK(seen_fwd.contains("FCA"));
+    CHECK(seen_fwd.contains("FCB"));
   }
 
   // 3. Full SimEvent -> digitize_trackers -> 6 tracker unpackers + Pipeline -> ShortDST
@@ -167,85 +180,85 @@ int main() {
   };
 
   const io::ParsedFzEvent fz_ev = sim::digitize_trackers(sim_ev, bfield, 9001ULL);
-  assert(fz_ev.top_bank == "TOP ");
+  CHECK(fz_ev.top_bank == "TOP ");
 
   // Verify 1-to-1 decoding through all 6 tracker unpackers via relocated ZEBRA store
   {
     OwnedZebraStore zstore(65536);
     auto zview = zstore.view();
     const auto heads = fz_ev.populate_zebra_store(zview);
-    assert(heads.contains("TOP "));
+    CHECK(heads.contains("TOP "));
     const std::int32_t lraw = zview.bank_link(heads.at("TOP "), 1);
-    assert(lraw > 0);
+    CHECK(lraw > 0);
 
     auto read_pmb_data = [&](std::int32_t link_idx) {
       const std::int32_t lpmb = zview.bank_link(lraw, link_idx);
-      assert(lpmb > 0);
+      CHECK(lpmb > 0);
       const std::int32_t lrawd = zview.bank_link(lpmb, 5);
-      assert(lrawd > 0);
+      CHECK(lrawd > 0);
       const auto chain = io::read_raw_blocklet_chain(zview, lrawd);
-      assert(chain.size() == 1);
+      CHECK(chain.size() == 1);
       return chain.front().data;
     };
 
     const auto vd_hits = reco::vd::unpack_raw_blocklet(read_pmb_data(6));
-    assert(!reco::vd::find_clusters(vd_hits).empty());
+    CHECK(!reco::vd::find_clusters(vd_hits).empty());
 
     const auto id_hits = reco::id::unpack_raw_blocklet(read_pmb_data(7));
-    assert(!reco::id::reconstruct_segments(id_hits).empty());
+    CHECK(!reco::id::reconstruct_segments(id_hits).empty());
 
     const auto tpc_hits = reco::tpc::unpack_raw_blocklet(read_pmb_data(8));
-    assert(!reco::tpc::reconstruct_space_points(tpc_hits, {}).empty());
+    CHECK(!reco::tpc::reconstruct_space_points(tpc_hits, {}).empty());
 
     const auto od_hits = reco::od::unpack_raw_blocklet(read_pmb_data(10));
-    assert(!reco::od::reconstruct_planks(od_hits).empty());
+    CHECK(!reco::od::reconstruct_planks(od_hits).empty());
 
     const auto fca_hits = reco::fwd::unpack_raw_blocklet(
         read_pmb_data(15), reco::fwd::kDetectorIdFca);
-    assert(reco::fwd::fit_segment(fca_hits).has_value());
+    CHECK(reco::fwd::fit_segment(fca_hits).has_value());
 
     const auto fcb_hits = reco::fwd::unpack_raw_blocklet(
         read_pmb_data(18), reco::fwd::kDetectorIdFcb);
-    assert(reco::fwd::fit_segment(fcb_hits).has_value());
+    CHECK(reco::fwd::fit_segment(fcb_hits).has_value());
 
     const auto* stwr = fz_ev.find_first("STWR");
-    assert(stwr != nullptr);
+    CHECK(stwr != nullptr);
     const auto stw_hits = reco::stw::unpack_raw_blocklet(stwr->iwords);
-    assert(!reco::stw::reconstruct_elements(stw_hits).empty());
+    CHECK(!reco::stw::reconstruct_elements(stw_hits).empty());
   }
 
   // Closed-loop reconstruction pipeline -> ShortDST
   pipeline::EventReconstructionPipeline pipe(bfield, 1.10208f);
   const auto reco_out = pipe.reconstruct_event(fz_ev);
-  assert(reco_out.run == -47014);
-  assert(reco_out.event == 42);
+  CHECK(reco_out.run == -47014);
+  CHECK(reco_out.event == 42);
   for (const char* det : {"VD", "ID", "TPC", "OD", "FCA", "FCB"}) {
-    assert(reco_out.detector_blocklet_counts.contains(det));
-    assert(reco_out.detector_blocklet_counts.at(det) >= 1);
+    CHECK(reco_out.detector_blocklet_counts.contains(det));
+    CHECK(reco_out.detector_blocklet_counts.at(det) >= 1);
   }
-  assert(reco_out.kalman_refits >= 1);
-  assert(reco_out.tracks_after_ambiguity >= 1);
-  assert(reco_out.tanagra.tkr_count() >= 1);
-  assert(!reco_out.dst_event.particles.empty());
-  assert(std::isfinite(reco_out.dst_event.visible_energy_gev));
-  assert(reco_out.dst_event.visible_energy_gev > 1.0f);
+  CHECK(reco_out.kalman_refits >= 1);
+  CHECK(reco_out.tracks_after_ambiguity >= 1);
+  CHECK(reco_out.tanagra.tkr_count() >= 1);
+  CHECK(!reco_out.dst_event.particles.empty());
+  CHECK(std::isfinite(reco_out.dst_event.visible_energy_gev));
+  CHECK(reco_out.dst_event.visible_energy_gev > 1.0f);
   for (const auto& p : reco_out.dst_event.particles) {
-    assert(std::isfinite(p.px) && std::isfinite(p.py) && std::isfinite(p.pz));
-    assert(std::isfinite(p.energy));
-    assert(std::isfinite(p.impact_rphi_cm) && std::isfinite(p.impact_z_cm));
+    CHECK(std::isfinite(p.px) && std::isfinite(p.py) && std::isfinite(p.pz));
+    CHECK(std::isfinite(p.energy));
+    CHECK(std::isfinite(p.impact_rphi_cm) && std::isfinite(p.impact_z_cm));
   }
 
   // 4. SIM_ truth record builder
   {
     const auto truth_ev = sim::build_sim_truth_record(sim_ev);
-    assert(truth_ev.top_bank == "SIM_");
-    assert(truth_ev.find_first("SIM_") != nullptr);
-    assert(truth_ev.find_first("SP  ") != nullptr);
-    assert(truth_ev.find_all("ST  ").size() == 3);
+    CHECK(truth_ev.top_bank == "SIM_");
+    CHECK(truth_ev.find_first("SIM_") != nullptr);
+    CHECK(truth_ev.find_first("SP  ") != nullptr);
+    CHECK(truth_ev.find_all("ST  ").size() == 3);
     const auto truth_out = pipe.reconstruct_event(truth_ev);
-    assert(truth_out.dst_event.particles.size() == 3);
-    assert(std::isfinite(truth_out.dst_event.visible_energy_gev));
-    assert(truth_out.dst_event.visible_energy_gev > 15.0f);
+    CHECK(truth_out.dst_event.particles.size() == 3);
+    CHECK(std::isfinite(truth_out.dst_event.visible_energy_gev));
+    CHECK(truth_out.dst_event.visible_energy_gev > 15.0f);
   }
 
   std::cout << "test_sim_core: PASS\n";
