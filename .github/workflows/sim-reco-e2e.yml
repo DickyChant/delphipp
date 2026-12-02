@@ -66,6 +66,7 @@ jobs:
           ctest --test-dir build --output-on-failure
 
       - name: Generate 10 real DELPHI events up to raw (fadsim) + DST (DELPHI_ZIP=off)
+        id: generate_delphi
         run: |
           set -euo pipefail
           NEV="${{ github.event.inputs.nevents || '10' }}"
@@ -137,6 +138,8 @@ jobs:
           echo "=== Output files collected in sim_out/ ==="
           ls -lh "$PWD/sim_out"
           test -s "$PWD/sim_out/simana.fadsim"
+          mkdir -p e2e_reports
+          (cd sim_out && sha256sum simana.*) | tee e2e_reports/delsim-input-sha256.txt
 
       - name: Inspect and reconstruct real DELSIM raw & DST FZ files with DELPHI++ (C++20)
         run: |
@@ -211,6 +214,9 @@ jobs:
           fi
 
       - name: Run CERNLIB Fortran reference dump on real DELSIM files
+        id: fortran_reference
+        # The raw-bank oracle does not depend on the C++ sDST smoke test.
+        if: ${{ !cancelled() && steps.generate_delphi.outcome == 'success' }}
         run: |
           set -euo pipefail
           IMAGE="docker.io/jingyucms/delphi-sim:latest"
@@ -262,6 +268,7 @@ jobs:
           cp "$PWD"/sim_out/fortran_*.txt "$PWD/e2e_reports/" 2>/dev/null || true
 
       - name: Check RAWD payload bits against CERNLIB FZIN
+        if: ${{ !cancelled() && steps.fortran_reference.outcome == 'success' }}
         run: |
           set -euo pipefail
           ./build/apps/delphipp_fz_words sim_out/reference_rawd.fadsim > e2e_reports/cpp_rawd_fixture.txt
