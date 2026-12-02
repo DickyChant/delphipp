@@ -26,6 +26,11 @@ class BankDiffTests(unittest.TestCase):
             }
         ]
 
+    def test_empty_inputs_fail(self) -> None:
+        self.assertTrue(compare_banks([], [], TolerancePolicy()))
+        empty_banks = [{"run": 1, "event": 1, "banks": []}]
+        self.assertTrue(compare_banks(empty_banks, empty_banks, TolerancePolicy()))
+
     def test_exact_match_passes(self) -> None:
         errs = compare_banks(self._sample_event(), self._sample_event(), TolerancePolicy())
         self.assertEqual(errs, [])

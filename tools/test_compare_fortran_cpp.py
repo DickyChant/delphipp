@@ -30,6 +30,12 @@ Total events read by CERNLIB FZIN:      5 LREC= 3840
 
 
 class CompareFortranCppTest(unittest.TestCase):
+    def test_totals_without_rows_fail(self) -> None:
+        ok, report = compare_reports(
+            "Total events read by CERNLIB FZIN: 1", {"events_count": 1, "events": []}, "empty"
+        )
+        self.assertFalse(ok, report)
+
     def test_sdst_matching_reports(self) -> None:
         fevs, ftotal = parse_fortran_dump(SAMPLE_SDST)
         self.assertEqual(ftotal, 2)

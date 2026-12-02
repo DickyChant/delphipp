@@ -54,6 +54,14 @@ def compare_banks(
 ) -> list[str]:
     errors: list[str] = []
 
+    if not ref_events or not cand_events:
+        return ["No events to compare on one or both sides"]
+
+    if not any(e.get("banks") for e in ref_events) or not any(
+        e.get("banks") for e in cand_events
+    ):
+        return ["No banks to compare on one or both sides"]
+
     if len(ref_events) != len(cand_events):
         errors.append(
             f"Event count mismatch: ref={len(ref_events)} cand={len(cand_events)}"

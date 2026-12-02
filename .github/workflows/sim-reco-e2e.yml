@@ -15,11 +15,21 @@ on:
         description: "Number of events to generate with DELSIM"
         required: false
         default: "10"
+  pull_request:
+    branches: [ main ]
+    paths:
+      - ".github/workflows/sim-reco-e2e.yml"
+      - "apps/delphipp_fz_words.cpp"
+      - "tools/compare_rawd_words.py"
+      - "tools/fortran_fz_dump.f"
+      - "tools/fortran_rawd_fixture.f"
   push:
     branches: [ main ]
     paths:
       - ".github/workflows/sim-reco-e2e.yml"
+      - "core/**"
       - "db/**"
+      - "sim/**"
       - "io/**"
       - "reco/**"
       - "dst/**"
@@ -27,7 +37,9 @@ on:
       - "apps/**"
       - "tools/bank_diff.py"
       - "tools/fortran_fz_dump.f"
+      - "tools/fortran_rawd_fixture.f"
       - "tools/compare_fortran_cpp.py"
+      - "tools/compare_rawd_words.py"
 
 jobs:
   sim-and-reco:
@@ -124,7 +136,7 @@ jobs:
 
           echo "=== Output files collected in sim_out/ ==="
           ls -lh "$PWD/sim_out"
-          test -s "$PWD/sim_out/simana.fadsim" || test -s "$PWD/sim_out/simana.sdst"
+          test -s "$PWD/sim_out/simana.fadsim"
 
       - name: Inspect and reconstruct real DELSIM raw & DST FZ files with DELPHI++ (C++20)
         run: |
@@ -222,27 +234,46 @@ jobs:
               echo "gfortran: $(command -v gfortran)"
               ls -la "${CERN_LIB}" || true
 
-              gfortran -O2 -std=legacy -fallow-argument-mismatch \
-                /work/delphipp_tools/fortran_fz_dump.f -o /work/fortran_fz_dump \
-                -L"${CERN_LIB}" -lpacklib -lkernlib -lm -ldl \
-              || gfortran -O2 -std=legacy -fallow-argument-mismatch -no-pie \
-                /work/delphipp_tools/fortran_fz_dump.f -o /work/fortran_fz_dump \
-                -L"${CERN_LIB}" -lpacklib -lkernlib -lm -ldl \
-              || gfortran -O2 -std=legacy -fallow-argument-mismatch \
-                /work/delphipp_tools/fortran_fz_dump.f -o /work/fortran_fz_dump \
-                $(cernlib packlib)
+              compile_ref() {
+                gfortran -O2 -std=legacy -fallow-argument-mismatch \
+                  -fno-automatic -no-pie "$1" -o "$2" \
+                  -L"${CERN_LIB}" -lpacklib -lkernlib -lm -ldl \
+                || gfortran -O2 -std=legacy -fallow-argument-mismatch \
+                  -fno-automatic -no-pie "$1" -o "$2" $(cernlib packlib)
+              }
+              compile_ref /work/delphipp_tools/fortran_fz_dump.f /work/fortran_fz_dump
+              compile_ref /work/delphipp_tools/fortran_rawd_fixture.f /work/fortran_rawd_fixture
+              /work/fortran_rawd_fixture /work/output/reference_rawd.fadsim
+              /work/fortran_fz_dump /work/output/reference_rawd.fadsim 3840 --rawd-words \
+                > /work/output/fortran_reference_rawd.txt
 
               for f in simana.fadsim simana.sdst; do
                 if [ -f "/work/output/$f" ]; then
                   echo "=== Running Fortran CERNLIB FZIN on $f ==="
-                  /work/fortran_fz_dump "/work/output/$f" | tee "/work/output/fortran_${f}.txt"
+                  if [ "$f" = simana.fadsim ]; then
+                    /work/fortran_fz_dump "/work/output/$f" 3840 --rawd-words > "/work/output/fortran_${f}.txt"
+                  else
+                    /work/fortran_fz_dump "/work/output/$f" | tee "/work/output/fortran_${f}.txt"
+                  fi
                 fi
               done
             '
           mkdir -p "$PWD/e2e_reports"
           cp "$PWD"/sim_out/fortran_*.txt "$PWD/e2e_reports/" 2>/dev/null || true
 
-      - name: Cross-check CERNLIB Fortran vs DELPHI++ C++20
+      - name: Check RAWD payload bits against CERNLIB FZIN
+        run: |
+          set -euo pipefail
+          ./build/apps/delphipp_fz_words sim_out/reference_rawd.fadsim > e2e_reports/cpp_rawd_fixture.txt
+          python3 tools/compare_rawd_words.py \
+            e2e_reports/fortran_reference_rawd.txt e2e_reports/cpp_rawd_fixture.txt \
+            | tee e2e_reports/compare_rawd_fixture.txt
+          ./build/apps/delphipp_fz_words sim_out/simana.fadsim > e2e_reports/cpp_rawd_words.txt
+          python3 tools/compare_rawd_words.py \
+            e2e_reports/fortran_simana.fadsim.txt e2e_reports/cpp_rawd_words.txt \
+            | tee e2e_reports/compare_rawd_words.txt
+
+      - name: Compare Fortran and C++ event summaries (counts and tolerances)
         run: |
           set -euo pipefail
           CHECKED=0
