@@ -465,8 +465,11 @@ int main() {
                  (sum_px * sum_px + sum_py * sum_py + sum_pz * sum_pz)));
     CHECK(std::fabs(static_cast<double>(out.event_shape.visible_mass_gev) -
                     expected_vis_mass) < 1e-2);
-    CHECK(std::fabs(static_cast<double>(out.trigger_decision.input.visible_energy_gev) -
-                    sum_particle_e) < 1e-3);
+    double jet_e_sum = 0.0;
+    for (const auto& j : out.jets) {
+      jet_e_sum += static_cast<double>(j.energy);
+    }
+    CHECK(std::fabs(jet_e_sum - sum_particle_e) < 1e-3);
 
     // HepMC3 export consistency: PDG sign, 4-vector, and non-zero charged rest masses
     std::ostringstream hm_ss;
