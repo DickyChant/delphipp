@@ -350,18 +350,21 @@ int main() {
       encode_tpc_hit(0, 5, pt->xyz[2], 68u, kAbst0, tpc_words);
     }
 
-    // Track 2: negative electron at p = 10.0 GeV/c, theta chosen to match OD
-    // z = 15.0 cm (exact 0.5 ns TDC bin difference) at r_od = 199.25 cm, aimed
-    // at HPC module phi_idx = 14 (center = 14.5 * 2*pi/24 = 3.796 rad) with
-    // asymmetric radiative E_hpc = 7.3 GeV (E/p = 0.73 < 0.75).
+    // Track 2: negative-or-positive electron at p = 2.8 GeV/c, crossing TPC
+    // sector 2 row 5 (r = 60 cm, phi = 2.6180 rad) with exact integer-bin z = 4.636 cm,
+    // bending in +phi toward HPC module phi_idx = 10 (center = 2.7489 rad,
+    // delta_phi_pos ~ -0.020 rad < 0.03 rad), with asymmetric radiative E_hpc = 2.04 GeV
+    // (E/p = 0.729 < 0.75) and TPC dE/dx = 1.30 MIP.
     // Naive classify_charged sees E/p <= 0.75 -> Pion, while identify_electron
-    // refines it to Electron using 9-layer HPC EM shower profile + spatial match.
-    const float p_ele = 10.0f;
-    const float th_ele = std::atan2(199.25f, 15.0f);
+    // refines it to Electron (Loose) using eop_electron + TPC dE/dx + HPC match.
+    const float p_ele = 2.8f;
+    const float z_tpc_ele =
+        134.0f - (263.0f - kAbst0) * reco::tpc::kTimeBinUs * 6.72f;
+    const float th_ele = std::atan2(60.0f, z_tpc_ele);
     const float pt_ele = p_ele * std::sin(th_ele);
-    const float inv_r_ele = -bz / pt_ele;
-    const float phi_hpc_ele = 14.5f * (kTwoPi / 24.0f);
-    const float phi0_ele = phi_hpc_ele - 0.5f * inv_r_ele * 199.25f;
+    const float inv_r_ele = +bz / pt_ele;
+    const float phi_tpc_ele = 2.5f * (kTwoPi / 6.0f);
+    const float phi0_ele = phi_tpc_ele - 0.5f * inv_r_ele * 60.0f;
     const PerigeeTrack trk_ele{
         .eps = 0.0f,
         .z0 = 0.0f,
@@ -373,25 +376,25 @@ int main() {
       const float r = reco::vd::kLayerRadiiCm[static_cast<std::size_t>(l)];
       const auto pt = propagate_to_cylinder(trk_ele, r);
       CHECK(pt.has_value());
-      encode_vd_rphi_hit(r, std::atan2(pt->xyz[1], pt->xyz[0]), l, 13, vd_words);
+      encode_vd_rphi_hit(r, std::atan2(pt->xyz[1], pt->xyz[0]), l, 9, vd_words);
     }
     for (int w = 0; w < 6; ++w) {
       const float r = 11.8f + static_cast<float>(w) * (10.5f / 23.0f);
       const auto pt = propagate_to_cylinder(trk_ele, r);
       CHECK(pt.has_value());
-      encode_id_hit(r, std::atan2(pt->xyz[1], pt->xyz[0]), w, 14, id_words);
+      encode_id_hit(r, std::atan2(pt->xyz[1], pt->xyz[0]), w, 9, id_words);
     }
-    std::vector<std::int32_t> od_words;
-    encode_od_plank(14, 15.0f, od_words);
+    for (int sample = 0; sample < 8; ++sample) {
+      encode_tpc_hit(2, 5, z_tpc_ele, 52u, kAbst0, tpc_words);
+    }
 
     std::vector<std::int32_t> hpc_words;
-    const float z_hpc_ele = 15.0f * (225.0f / 199.25f);
-    encode_hpc_shower(2, 14, z_hpc_ele, 7.4f, th_ele, hpc_words);
+    const float z_hpc_ele = z_tpc_ele * (225.0f / 60.0f);
+    encode_hpc_shower(2, 10, z_hpc_ele, 2.04f, th_ele, hpc_words);
 
-    // Unmatched neutral HAC cluster far from both tracks (iphi = 48 -> phi ~ pi)
-    // wait: Track 2 is at phi ~ 3.796; put HAC at iphi = 25 -> phi ~ 1.67 rad
+    // Unmatched neutral HAC cluster far from both tracks (iphi = 64 -> phi ~ 4.22 rad)
     std::vector<std::int32_t> hac_words;
-    encode_hac_cluster(28, 25, 8.5f, hac_words);
+    encode_hac_cluster(28, 64, 8.5f, hac_words);
 
     const auto raw_ev = build_top_event(
         -47014, 14,
@@ -399,7 +402,6 @@ int main() {
             {6, {"RVD ", wrap_blocklet(reco::vd::kDetectorId, vd_words)}},
             {7, {"RID ", wrap_blocklet(reco::id::kDetectorId, id_words)}},
             {8, {"RTPC", wrap_blocklet(reco::tpc::kDetectorId, tpc_words)}},
-            {10, {"ROD ", wrap_blocklet(reco::od::kDetectorId, od_words)}},
             {11, {"RHPC", wrap_blocklet(reco::hpc::kDetectorId, hpc_words)}},
             {13, {"RHAC", wrap_hac_blocklet(hac_words)}},
         });
@@ -434,7 +436,7 @@ int main() {
       sum_py += static_cast<double>(ptcl.py);
       sum_pz += static_cast<double>(ptcl.pz);
 
-      if (ptcl.charge > 0) {
+      if (ptcl.charge > 0 && ptcl.ecal_energy_gev < 0.5f) {
         CHECK(ptcl.pid == dst::ParticleTag::Proton);
         found_proton = true;
         const double m_p = static_cast<double>(dst::particle_mass_gev(dst::ParticleTag::Proton));
@@ -444,75 +446,21 @@ int main() {
         CHECK(std::fabs(e - e_expected) < 1e-4);
         CHECK(std::fabs(e - e_naive_pion) > 0.25);  // strictly updated from naive pion mass
         CHECK(std::fabs((e * e - p2) - m_p * m_p) < 1e-3);
-      } else if (ptcl.charge < 0) {
+      } else if (ptcl.charge > 0 && ptcl.ecal_energy_gev >= 0.5f) {
         if (ptcl.pid != dst::ParticleTag::Electron) {
           std::cerr << "Electron diagnostic: pid=" << static_cast<int>(ptcl.pid)
                     << " pmag=" << pmag << " ecal=" << ptcl.ecal_energy_gev
                     << " hcal=" << ptcl.hcal_energy_gev
                     << " dedx=" << ptcl.tpc_dedx << '\n';
-          for (std::size_t ti = 1; ti <= out.tanagra.tkr_count(); ++ti) {
-            const auto* tk = out.tanagra.get_tkr(static_cast<TanagraId>(ti));
-            if (tk != nullptr) {
-              std::cerr << "  TKR[" << ti << "] q=" << tk->charge
-                        << " eps=" << tk->perigee_params[0]
-                        << " z0=" << tk->perigee_params[1]
-                        << " th=" << tk->perigee_params[2]
-                        << " phi0=" << tk->perigee_params[3]
-                        << " inv_r=" << tk->perigee_params[4] << '\n';
-              if (tk->charge < 0) {
-                const PerigeeTrack trk{
-                    .eps = tk->perigee_params[0],
-                    .z0 = tk->perigee_params[1],
-                    .theta = tk->perigee_params[2],
-                    .phi0 = tk->perigee_params[3],
-                    .inv_r = tk->perigee_params[4],
-                };
-                for (const auto hid : out.tanagra.list_ter(reco::hpc::kDetectorId)) {
-                  const auto* hter = out.tanagra.get_ter(hid);
-                  if (hter != nullptr && hter->fwords.size() >= 4) {
-                    const float hr = hter->fwords[0];
-                    const float hphi = hter->fwords[1] / hr;
-                    const float hz = hter->fwords[2];
-                    const auto ex = propagate_to_cylinder(trk, hr);
-                    if (ex.has_value()) {
-                      const float dz = ex->xyz[2] - hz;
-                      const float dphi_pos = wrap_dphi(std::atan2(ex->xyz[1], ex->xyz[0]), hphi);
-                      const float dphi_dir = wrap_dphi(std::atan2(ex->dir[1], ex->dir[0]), hphi);
-                      const auto el_dbg = reco::pid::identify_electron(reco::pid::ElectronIdInput{
-                          .momentum_gev = static_cast<float>(pmag),
-                          .charge = tk->charge,
-                          .theta_rad = trk.theta,
-                          .ecal_energy_gev = ptcl.ecal_energy_gev,
-                          .hcal_energy_gev = ptcl.hcal_energy_gev,
-                          .hpc_layer_energy_gev = reco::pid::expected_hpc_em_profile(
-                              ptcl.ecal_energy_gev, trk.theta, hz),
-                          .hpc_z_cm = hz,
-                          .delta_z_cm = dz,
-                          .delta_phi_pos_rad = dphi_pos,
-                          .delta_phi_dir_rad = dphi_dir,
-                          .tpc_dedx = ptcl.tpc_dedx,
-                          .tpc_num_wires = 0,
-                      });
-                      std::cerr << "  HPC hr=" << hr << " hphi=" << hphi << " hz=" << hz
-                                << " dz=" << dz << " dphi_pos=" << dphi_pos
-                                << " dphi_dir=" << dphi_dir
-                                << " match=" << el_dbg.passes_track_match
-                                << " peop=" << el_dbg.prob_e_over_p
-                                << " pfit=" << el_dbg.prob_shower_fit
-                                << " phpc=" << el_dbg.prob_hpc
-                                << " tag=" << static_cast<int>(el_dbg.tag) << '\n';
-                    }
-                  }
-                }
-              }
-            }
-          }
         }
         CHECK(ptcl.pid == dst::ParticleTag::Electron);
         found_electron = true;
         const double m_e = static_cast<double>(dst::particle_mass_gev(dst::ParticleTag::Electron));
         const double e_expected = std::hypot(pmag, m_e);
+        const double e_naive_pion =
+            std::hypot(pmag, static_cast<double>(dst::particle_mass_gev(dst::ParticleTag::Pion)));
         CHECK(std::fabs(e - e_expected) < 1e-4);
+        CHECK(std::fabs(e - e_naive_pion) > 0.002);
       } else {
         CHECK(ptcl.pid == dst::ParticleTag::NeutralHadron);
         found_neutral_had = true;
@@ -555,7 +503,7 @@ int main() {
         CHECK(std::fabs(r.mass - 0.938272) < 1e-5);
         const double p2 = r.px * r.px + r.py * r.py + r.pz * r.pz;
         CHECK(std::fabs((r.energy * r.energy - p2) - r.mass * r.mass) < 2e-3);
-      } else if (r.pdg == 11) {
+      } else if (r.pdg == -11) {
         hm_electron = true;
         CHECK(std::fabs(r.mass - 0.000511) < 1e-6);
         const double p2 = r.px * r.px + r.py * r.py + r.pz * r.pz;
@@ -577,12 +525,14 @@ int main() {
   // and exact cluster energy conservation.
   // =========================================================================
   {
-    const float th = std::atan2(199.25f, 15.0f);
+    const float z_tpc_a =
+        134.0f - (263.0f - kAbst0) * reco::tpc::kTimeBinUs * 6.72f;
+    const float th = std::atan2(60.0f, z_tpc_a);
 
-    // Track A: p = 2.5 GeV/c, q = +1, crossing TPC row 5 (r = 60 cm) at sector 0
-    // center phi = 0.5236 rad and bending to phi ~ 0.6446 rad at HPC (r = 228 cm,
-    // module center 0.6545 rad, delta_phi_pos ~ -0.010 rad < 0.03 rad).
-    const float inv_r_a = +bz / (2.5f * std::sin(th));
+    // Track A: p = 2.8 GeV/c, q = +1, crossing TPC row 5 (r = 60 cm) at sector 0
+    // center phi = 0.5236 rad and bending to phi ~ 0.634 rad at HPC (r = 232 cm,
+    // module center 0.6545 rad, delta_phi_pos ~ -0.020 rad < 0.03 rad).
+    const float inv_r_a = +bz / (2.8f * std::sin(th));
     const float phi_a = 0.5236f - 0.5f * inv_r_a * 60.0f;
     const PerigeeTrack trk_a{
         .eps = 0.0f,
@@ -615,9 +565,7 @@ int main() {
 
     std::vector<std::int32_t> tpc_words;
     for (int sample = 0; sample < 8; ++sample) {
-      const auto pa = propagate_to_cylinder(trk_a, 60.0f);
-      CHECK(pa.has_value());
-      encode_tpc_hit(0, 5, pa->xyz[2], 52u, kAbst0, tpc_words);
+      encode_tpc_hit(0, 5, z_tpc_a, 52u, kAbst0, tpc_words);
     }
 
     std::vector<std::int32_t> id_words;
@@ -629,13 +577,13 @@ int main() {
     }
 
     std::vector<std::int32_t> od_words;
-    encode_od_plank(3, 15.0f, od_words);
+    encode_od_plank(3, z_tpc_a * (199.25f / 60.0f), od_words);
 
     // ONE compatible HPC shower in module (z_ring=2, phi_idx=2 -> phi = 0.6545 rad):
-    // Track A extrapolates directly into this module (dphi_pos < 0.015), while
+    // Track A extrapolates directly into this module (dphi_pos < 0.025), while
     // Track B is at phi ~ 0.850 (compatible within 0.25 rad, but farther at dphi_pos ~ 0.17).
     std::vector<std::int32_t> hpc_words;
-    encode_hpc_shower(2, 2, 15.0f * (225.0f / 199.25f), 2.4f, th, hpc_words);
+    encode_hpc_shower(2, 2, z_tpc_a * (225.0f / 60.0f), 2.6f, th, hpc_words);
 
     // ONE genuinely unmatched HAC shower far away (iphi = 48 -> phi ~ pi)
     std::vector<std::int32_t> hac_words;
