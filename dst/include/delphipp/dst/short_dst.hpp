@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -69,6 +70,11 @@ struct TrackPidInput {
   bool has_muon_hit = false;
   reco::rich::Species rich_species = reco::rich::Species::Pion;
   bool has_rich = false;
+  // Optional pre-finalized PID from full multi-algorithm reconstruction.
+  // When present (and not Unknown), build_short_dst uses this tag directly
+  // instead of the fallback heuristic classifier so PID -> mass -> 4-vector
+  // consistency is established in a single pass.
+  std::optional<ParticleTag> final_pid = std::nullopt;
 };
 
 struct NeutralInput {
@@ -77,7 +83,16 @@ struct NeutralInput {
   bool is_ecal = true;  // true -> photon, false -> neutral hadron
 };
 
+// PDG rest mass [GeV/c^2] for a ParticleTag (NeutralHadron uses K_L^0 reference
+// mass 0.497611 GeV, while build_short_dst represents calorimeter-cluster
+// neutral inputs as massless four-vectors |p| = E_cluster, m = 0).
+[[nodiscard]] float particle_mass_gev(ParticleTag tag) noexcept;
+
 // Build a complete Short-DST event from reconstructed tracks, neutrals, field, and beamspot.
+// Neutral calorimeter inputs (both Photon and NeutralHadron) are assigned
+// massless cluster four-vectors (px, py, pz) = E_cluster * r_hat, E = E_cluster,
+// because unmatched calorimeter clusters have unknown species and may have
+// E_cluster < m(K_L^0).
 [[nodiscard]] DstEvent build_short_dst(
     std::int32_t run,
     std::int32_t event,

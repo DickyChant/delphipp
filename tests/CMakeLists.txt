@@ -145,3 +145,20 @@ else()
   target_compile_options(test_sim_cli_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 add_test(NAME sim_cli_roundtrip COMMAND test_sim_cli_roundtrip)
+
+add_executable(test_pid_calo_ownership test_pid_calo_ownership.cpp)
+target_link_libraries(test_pid_calo_ownership
+  PRIVATE
+    delphipp::pipeline
+    delphipp::sim
+    delphipp::dst
+    delphipp::io
+    delphipp::core
+)
+target_compile_features(test_pid_calo_ownership PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(test_pid_calo_ownership PRIVATE /W4 /UNDEBUG)
+else()
+  target_compile_options(test_pid_calo_ownership PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+endif()
+add_test(NAME pid_calo_ownership COMMAND test_pid_calo_ownership)
