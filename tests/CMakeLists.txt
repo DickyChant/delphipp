@@ -1,6 +1,13 @@
 # SPDX-FileCopyrightText: 2026 DELPHI++ Contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# Keep standard assert() active in all test executables even under RelWithDebInfo / Release.
+if(MSVC)
+  add_compile_options(/UNDEBUG)
+else()
+  add_compile_options(-UNDEBUG)
+endif()
+
 add_executable(test_zebra_store test_zebra_store.cpp)
 target_link_libraries(test_zebra_store PRIVATE delphipp::core)
 add_test(NAME zebra_store COMMAND test_zebra_store)
@@ -145,3 +152,15 @@ else()
   target_compile_options(test_sim_cli_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 add_test(NAME sim_cli_roundtrip COMMAND test_sim_cli_roundtrip)
+
+add_executable(test_assert_active_control test_assert_active_control.cpp)
+add_test(NAME assert_active_control COMMAND test_assert_active_control)
+set_tests_properties(assert_active_control PROPERTIES WILL_FAIL TRUE)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(
+  NAME cli_delphipp_reco
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_delphipp_reco_cli.py
+          --reco $<TARGET_FILE:delphipp_reco>
+          --sim $<TARGET_FILE:delphipp_sim_cli>
+)

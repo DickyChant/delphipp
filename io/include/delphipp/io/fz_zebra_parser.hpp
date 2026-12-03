@@ -54,9 +54,17 @@ struct ParsedFzEvent {
       ZebraStoreView& store, std::int32_t start_lq_offset = 100) const;
 };
 
+enum class FzParseMode {
+  None,
+  VerifiedLogicalRecords,
+  RecoveryHeuristicScan,
+};
+
 struct FzParseResult {
   bool detected_zebra_fz = false;
   bool is_big_endian = true;
+  FzParseMode parse_mode = FzParseMode::None;
+  bool used_recovery_scan = false;
   std::size_t file_bytes = 0;
   std::uint32_t physical_record_words = 0;
   std::size_t steering_blocks = 0;
@@ -67,9 +75,21 @@ struct FzParseResult {
   std::map<std::string, std::size_t> bank_counts;
 };
 
-// Parse an entire CERNLIB ZEBRA FZ Exchange binary stream (`.fz`, `.fadsim`,
+// Parse a CERNLIB ZEBRA FZ Exchange binary stream (`.fz`, `.fadsim`,
 // `.fadana`, `.sdst`, or DELPHI++ FzExchangeWriter streams) into events and banks.
-// Stops cleanly once `max_events > 0` complete events have been parsed.
+//
+// When the stream begins with CERNLIB FZ sync words, physical records (steering
+// and continuation fast blocks) are read incrementally one block at a time and
+// parsing stops immediately once `max_events > 0` complete events have been
+// decoded, without reading trailing stream bytes.
+//
+// Note:
+// - Unframed fallback recovery scanning (streams lacking verified logical
+//   record pilots) still buffers the stream to determine a global delimiter
+//   and disallows unknown bank IDs to prevent false jumps over pilot headers.
+// - Each logical record (including `SIM_` truth and `TOP ` raw records in
+//   interleaved streams) is emitted as a separate `ParsedFzEvent`; callers that
+//   pair `SIM_` + `TOP ` must perform pairing/buffering at the caller level.
 [[nodiscard]] FzParseResult parse_fz_stream(std::istream& in,
                                             std::size_t max_events = 0);
 
