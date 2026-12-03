@@ -23,16 +23,18 @@ C
       INTEGER IXSTOR, LUN, LREC, ISTAT, NUH, NEVT, NBANK, ND, NL, NS
       INTEGER L, J, LL, NRUN, IEVT, NARGS, NTRY, FLEN, HANDL
       INTEGER LPV, LPA, NMOD, IP1, NPA, NCHG, NNEU, LRAW, LPMB, LRD
-      INTEGER NRAWD, NPMB
+      INTEGER NRAWD, NPMB, IPMB, IRD, K, IC, NTOP, IDAS
+      LOGICAL DUMP_WORDS, READ_ERROR
       REAL PX, PY, PZ, EN, CH, PT, PMAG, SUMP, SUME
       INTEGER IUHEAD(4000)
       CHARACTER*256 FNAME
       CHARACTER*32 CLREC
-      CHARACTER*4 CHIDH, CHSUB
+      CHARACTER*4 CHIDH, CHSUB, CHLEAF
 
       NARGS = IARGC()
       IF (NARGS .LT. 1) THEN
-         WRITE(*,'(A)') 'Usage: fortran_fz_dump <file> [lrec]'
+         WRITE(*,'(A)')
+     +        'Usage: fortran_fz_dump <file> [lrec] [--rawd-words]'
          STOP 2
       ENDIF
       CALL GETARG(1, FNAME)
@@ -41,6 +43,13 @@ C
       IF (NARGS .GE. 2) THEN
          CALL GETARG(2, CLREC)
          READ(CLREC, *) LREC
+      ENDIF
+
+      DUMP_WORDS = .FALSE.
+      IF (NARGS .GE. 3) THEN
+         CALL GETARG(3, CLREC)
+         IF (CLREC .NE. '--rawd-words') STOP 2
+         DUMP_WORDS = .TRUE.
       ENDIF
 
       CALL MZEBRA(-1)
@@ -65,12 +74,15 @@ C
       IQUEST(1) = HANDL
       CALL FZFILE(LUN, LREC, 'DL')
 
+      READ_ERROR = .FALSE.
       NEVT = 0
+      NTOP = 0
  10   CONTINUE
          NUH = 4000
          LSUP = 0
          CALL FZIN(LUN, 0, LSUP, 1, ' ', NUH, IUHEAD)
          IF (IQUEST(1) .LT. 0) THEN
+            READ_ERROR = .TRUE.
             WRITE(*,'(A,I6)') 'FZIN read error IQUEST(1)=', IQUEST(1)
             GOTO 90
          ELSEIF (IQUEST(1) .EQ. 1) THEN
@@ -128,7 +140,7 @@ C
             GOTO 20
          ENDIF
 
-         WRITE(*,'(A,I5,A,I8,A,I8,A,A4,A,I7,A,I6)')
+         WRITE(*,'(A,I5,A,I12,A,I12,A,A4,A,I7,A,I6)')
      +        '  EVT #', NEVT, ' run=', NRUN, ' evt=', IEVT,
      +        ' top=', CHIDH, ' nd=', ND, ' banks=', NBANK
 
@@ -187,19 +199,42 @@ C
      +           '    BANK_STAT npa=', NPA, ' nchg=', NCHG,
      +           ' nneu=', NNEU, ' sum_e=', SUME, ' sum_p=', SUMP
          ELSEIF (CHIDH .EQ. 'TOP ') THEN
+            NTOP = NTOP + 1
+            IDAS = -1
+            IF (NUH .GE. 9) IDAS = IUHEAD(4)
+            IF (DUMP_WORDS) WRITE(*,'(A,4(1X,I0))')
+     +           'RAWD_EVENT', NTOP, NRUN, IEVT, IDAS
             LRAW = LQ(LSUP - 1)
             NRAWD = 0
             NPMB = 0
             IF (LRAW .GT. 0) THEN
                IF (IQ(LRAW - 3) .GE. 22) THEN
                   DO 40 J = 5, 22
+                     IPMB = 0
                      LPMB = LQ(LRAW - J)
                      IF (LPMB .GT. 0) NPMB = NPMB + 1
  42                  IF (LPMB .GT. 0) THEN
+                        IPMB = IPMB + 1
                         IF (IQ(LPMB - 3) .GE. 5) THEN
+                           IRD = 0
                            LRD = LQ(LPMB - 5)
  44                        IF (LRD .GT. 0) THEN
-                              IF (IQ(LRD - 1) .GE. 2) NRAWD = NRAWD + 1
+                              IRD = IRD + 1
+                              IF (IQ(LRD - 1) .GE. 2) THEN
+                                 NRAWD = NRAWD + 1
+                                 IF (DUMP_WORDS) THEN
+                                    CALL UHTOC(IQ(LRD-4),4,CHLEAF,4)
+                                    WRITE(*,'(A,4(1X,I0),1X,4Z2.2)',
+     +                                   ADVANCE='NO') 'RAWD_BANK',
+     +                                   J, IPMB, IRD, IQ(LRD - 1),
+     +                                   (ICHAR(CHLEAF(IC:IC)),IC=1,4)
+                                    DO K = 1, IQ(LRD - 1)
+                                       WRITE(*,'(1X,Z8.8)',
+     +                                      ADVANCE='NO') IQ(LRD + K)
+                                    ENDDO
+                                    WRITE(*,'(A)') ''
+                                 ENDIF
+                              ENDIF
                               LRD = LQ(LRD)
                               GOTO 44
                            ENDIF
@@ -226,6 +261,7 @@ C
       ENDIF
       WRITE(*,'(A,I6,A,I5)') 'Total events read by CERNLIB FZIN: ',
      +     NEVT, ' LREC=', LREC
+      IF (DUMP_WORDS .AND. READ_ERROR) STOP 1
       IF (NEVT .LE. 0) THEN
          STOP 1
       ENDIF

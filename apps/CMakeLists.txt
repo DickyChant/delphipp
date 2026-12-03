@@ -40,3 +40,7 @@ if(MSVC)
 else()
   target_compile_options(delphipp_sim_cli PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+# Exact RAWD data-word dump for the independent CERNLIB reference comparison.
+add_executable(delphipp_fz_words delphipp_fz_words.cpp)
+target_link_libraries(delphipp_fz_words PRIVATE delphipp::io)

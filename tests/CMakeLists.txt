@@ -173,3 +173,11 @@ add_test(NAME pid_calo_ownership COMMAND test_pid_calo_ownership)
 add_executable(test_assert_active_control test_assert_active_control.cpp)
 add_test(NAME assert_active_control COMMAND test_assert_active_control)
 set_tests_properties(assert_active_control PROPERTIES WILL_FAIL TRUE)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(
+  NAME cli_delphipp_reco
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_delphipp_reco_cli.py
+          --reco $<TARGET_FILE:delphipp_reco>
+          --sim $<TARGET_FILE:delphipp_sim_cli>
+)

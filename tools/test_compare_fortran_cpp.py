@@ -30,6 +30,12 @@ Total events read by CERNLIB FZIN:      5 LREC= 3840
 
 
 class CompareFortranCppTest(unittest.TestCase):
+    def test_totals_without_rows_fail(self) -> None:
+        ok, report = compare_reports(
+            "Total events read by CERNLIB FZIN: 1", {"events_count": 1, "events": []}, "empty"
+        )
+        self.assertFalse(ok, report)
+
     def test_sdst_matching_reports(self) -> None:
         fevs, ftotal = parse_fortran_dump(SAMPLE_SDST)
         self.assertEqual(ftotal, 2)
@@ -80,6 +86,35 @@ class CompareFortranCppTest(unittest.TestCase):
         ok, report = compare_reports(SAMPLE_FADSIM_MIXED, cpp_summary, "simana.fadsim")
         self.assertTrue(ok, report)
 
+    def test_fadsim_physics_only_summary_with_associated_truth(self) -> None:
+        cpp_summary = {
+            "physical_record_words": 3840,
+            "include_truth_records": False,
+            "events_count": 2,
+            "events": [
+                {
+                    "index": 1,
+                    "run": -47014,
+                    "event": 0,
+                    "top_bank": "TOP",
+                    "zebra_banks": 4,
+                    "raw_blocklets": 0,
+                    "associated_truth": {"present": True, "top_bank": "SIM_", "run": -47014, "event": 0},
+                },
+                {
+                    "index": 2,
+                    "run": -47014,
+                    "event": 1,
+                    "top_bank": "TOP",
+                    "zebra_banks": 1132,
+                    "raw_blocklets": 14,
+                    "associated_truth": {"present": True, "top_bank": "SIM_", "run": -47014, "event": 1},
+                },
+            ],
+        }
+        ok, report = compare_reports(SAMPLE_FADSIM_MIXED, cpp_summary, "simana.fadsim.reco_only")
+        self.assertTrue(ok, report)
+
     def test_bank_and_raw_stat_mismatch_fails(self) -> None:
         bad_sdst = {
             "physical_record_words": 3840,
@@ -104,6 +139,22 @@ class CompareFortranCppTest(unittest.TestCase):
         }
         ok_raw, _ = compare_reports(SAMPLE_FADSIM_MIXED, bad_raw, "bad_nrawd")
         self.assertFalse(ok_raw)
+
+    def test_large_negative_event_number_parses(self) -> None:
+        zip_dump = """\
+=== FORTRAN CERNLIB FZ DUMP: simana.sdst
+  EVT #    1 run=     7904355 evt= -2147450369 top=ZIP  nd=   2964 banks=     1
+Total events read by CERNLIB FZIN:      1 LREC= 3840
+"""
+        cpp_summary = {
+            "physical_record_words": 3840,
+            "events_count": 1,
+            "events": [
+                {"index": 1, "run": 7904355, "event": -2147450369, "top_bank": "ZIP", "zebra_banks": 1},
+            ],
+        }
+        ok, report = compare_reports(zip_dump, cpp_summary, "simana.sdst")
+        self.assertTrue(ok, report)
 
     def test_event_number_mismatch_fails(self) -> None:
         cpp_summary = {

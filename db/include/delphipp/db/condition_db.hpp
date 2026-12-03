@@ -49,6 +49,14 @@ struct ConditionRecord {
   std::map<std::int32_t, float> words;
 };
 
+struct ResolvedWord {
+  float value = 0.0f;
+  DbTimestamp valid_from{};
+  DbTimestamp entered_on{};
+  bool is_word_update = false;
+  std::size_t matched_records = 0;
+};
+
 class ConditionDatabase {
  public:
   // Add a single record directly.
@@ -77,6 +85,16 @@ class ConditionDatabase {
       DbTimestamp entry_cutoff = DbTimestamp{0, 0}) const;
 
   [[nodiscard]] std::optional<float> resolve_word(
+      std::string_view table,
+      std::string_view path,
+      std::string_view field,
+      std::int32_t one_based_word,
+      DbTimestamp query_time,
+      DbTimestamp entry_cutoff = DbTimestamp{0, 0}) const;
+
+  // Same as resolve_word(), plus provenance of the effective record that
+  // provided the final word value.
+  [[nodiscard]] std::optional<ResolvedWord> resolve_word_detailed(
       std::string_view table,
       std::string_view path,
       std::string_view field,
