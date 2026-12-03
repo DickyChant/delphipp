@@ -386,7 +386,7 @@ int main() {
 
     std::vector<std::int32_t> hpc_words;
     const float z_hpc_ele = 15.0f * (225.0f / 199.25f);
-    encode_hpc_shower(2, 14, z_hpc_ele, 7.3f, th_ele, hpc_words);
+    encode_hpc_shower(2, 14, z_hpc_ele, 7.4f, th_ele, hpc_words);
 
     // Unmatched neutral HAC cluster far from both tracks (iphi = 48 -> phi ~ pi)
     // wait: Track 2 is at phi ~ 3.796; put HAC at iphi = 25 -> phi ~ 1.67 rad
@@ -450,6 +450,63 @@ int main() {
                     << " pmag=" << pmag << " ecal=" << ptcl.ecal_energy_gev
                     << " hcal=" << ptcl.hcal_energy_gev
                     << " dedx=" << ptcl.tpc_dedx << '\n';
+          for (std::size_t ti = 1; ti <= out.tanagra.tkr_count(); ++ti) {
+            const auto* tk = out.tanagra.get_tkr(static_cast<TanagraId>(ti));
+            if (tk != nullptr) {
+              std::cerr << "  TKR[" << ti << "] q=" << tk->charge
+                        << " eps=" << tk->perigee_params[0]
+                        << " z0=" << tk->perigee_params[1]
+                        << " th=" << tk->perigee_params[2]
+                        << " phi0=" << tk->perigee_params[3]
+                        << " inv_r=" << tk->perigee_params[4] << '\n';
+              if (tk->charge < 0) {
+                const PerigeeTrack trk{
+                    .eps = tk->perigee_params[0],
+                    .z0 = tk->perigee_params[1],
+                    .theta = tk->perigee_params[2],
+                    .phi0 = tk->perigee_params[3],
+                    .inv_r = tk->perigee_params[4],
+                };
+                for (const auto hid : out.tanagra.list_ter(reco::hpc::kDetectorId)) {
+                  const auto* hter = out.tanagra.get_ter(hid);
+                  if (hter != nullptr && hter->fwords.size() >= 4) {
+                    const float hr = hter->fwords[0];
+                    const float hphi = hter->fwords[1] / hr;
+                    const float hz = hter->fwords[2];
+                    const auto ex = propagate_to_cylinder(trk, hr);
+                    if (ex.has_value()) {
+                      const float dz = ex->xyz[2] - hz;
+                      const float dphi_pos = wrap_dphi(std::atan2(ex->xyz[1], ex->xyz[0]), hphi);
+                      const float dphi_dir = wrap_dphi(std::atan2(ex->dir[1], ex->dir[0]), hphi);
+                      const auto el_dbg = reco::pid::identify_electron(reco::pid::ElectronIdInput{
+                          .momentum_gev = static_cast<float>(pmag),
+                          .charge = tk->charge,
+                          .theta_rad = trk.theta,
+                          .ecal_energy_gev = ptcl.ecal_energy_gev,
+                          .hcal_energy_gev = ptcl.hcal_energy_gev,
+                          .hpc_layer_energy_gev = reco::pid::expected_hpc_em_profile(
+                              ptcl.ecal_energy_gev, trk.theta, hz),
+                          .hpc_z_cm = hz,
+                          .delta_z_cm = dz,
+                          .delta_phi_pos_rad = dphi_pos,
+                          .delta_phi_dir_rad = dphi_dir,
+                          .tpc_dedx = ptcl.tpc_dedx,
+                          .tpc_num_wires = 0,
+                      });
+                      std::cerr << "  HPC hr=" << hr << " hphi=" << hphi << " hz=" << hz
+                                << " dz=" << dz << " dphi_pos=" << dphi_pos
+                                << " dphi_dir=" << dphi_dir
+                                << " match=" << el_dbg.passes_track_match
+                                << " peop=" << el_dbg.prob_e_over_p
+                                << " pfit=" << el_dbg.prob_shower_fit
+                                << " phpc=" << el_dbg.prob_hpc
+                                << " tag=" << static_cast<int>(el_dbg.tag) << '\n';
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
         CHECK(ptcl.pid == dst::ParticleTag::Electron);
         found_electron = true;
