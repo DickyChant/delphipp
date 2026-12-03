@@ -49,7 +49,7 @@ Static analysis of `simana_v94d` (`164` `.car` files, `810,903` non-comment line
 
 1. **Core C++20 Port**: Pure-C++20 algorithms, data structures, and unit tests implemented.
 2. **Wired in `pipeline/`**: Connected to `EventReconstructionPipeline` and `delphipp_reco` on real ZEBRA FZ files.
-3. **Fortran Parity**: Exact per-event/per-bank equivalence validated against CERNLIB Fortran references on runs `47014` and `54738` (and self-contained Pythia8/DELSIM/DELPHI++ E2E).
+3. **Fortran reference validation**: The legacy simulation CI compares `TOP → RAW → PMB → leaf` bank IDs and input payloads against CERNLIB FZIN word for word, with no float conversion or tolerance. Record and reconstruction summaries are separate, lower-resolution checks. This does not establish bitwise parity of reconstructed banks or of full 94D data; per-stage comparisons against pinned 94D references for runs `47014` and `54738` remain a separate goal.
 
 ### Core Infrastructure, I/O, and Condition Database
 

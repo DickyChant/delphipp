@@ -92,6 +92,12 @@ def compare_reports(fortran_text: str, cpp_summary: dict[str, Any], label: str) 
         lines.append("  Fortran preamble banks    : " + ", ".join(f"{e.top}(nd={e.nd})" for e in f_other))
 
     ok = True
+    if f_raw_total != len(f_all) or c_total != len(c_events):
+        lines.append("  FAIL: A reported total disagrees with its parsed record rows.")
+        ok = False
+    if not f_phys or not c_events:
+        lines.append("  FAIL: No comparable event rows on one or both sides.")
+        ok = False
     if f_total <= 0:
         lines.append("  FAIL: Fortran FZIN reported 0 physics/sim events.")
         ok = False
@@ -122,6 +128,9 @@ def compare_reports(fortran_text: str, cpp_summary: dict[str, Any], label: str) 
             ok = False
         if fe.event != c_evt:
             lines.append(f"  FAIL: Event mismatch at #{i+1}: Fortran={fe.event} vs C++={c_evt}")
+            ok = False
+        if fe.top != c_top:
+            lines.append(f"  FAIL: Top bank mismatch at #{i+1}: Fortran={fe.top} vs C++={c_top}")
             ok = False
         if fe.npa is not None:
             c_dst = int(ce.get("dst_particles", 0))
