@@ -111,6 +111,22 @@ class CompareFortranCppTest(unittest.TestCase):
         ok_raw, _ = compare_reports(SAMPLE_FADSIM_MIXED, bad_raw, "bad_nrawd")
         self.assertFalse(ok_raw)
 
+    def test_large_negative_event_number_parses(self) -> None:
+        zip_dump = """\
+=== FORTRAN CERNLIB FZ DUMP: simana.sdst
+  EVT #    1 run=     7904355 evt= -2147450369 top=ZIP  nd=   2964 banks=     1
+Total events read by CERNLIB FZIN:      1 LREC= 3840
+"""
+        cpp_summary = {
+            "physical_record_words": 3840,
+            "events_count": 1,
+            "events": [
+                {"index": 1, "run": 7904355, "event": -2147450369, "top_bank": "ZIP", "zebra_banks": 1},
+            ],
+        }
+        ok, report = compare_reports(zip_dump, cpp_summary, "simana.sdst")
+        self.assertTrue(ok, report)
+
     def test_event_number_mismatch_fails(self) -> None:
         cpp_summary = {
             "physical_record_words": 3840,

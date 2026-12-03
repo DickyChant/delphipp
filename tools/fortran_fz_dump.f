@@ -140,7 +140,7 @@ C
             GOTO 20
          ENDIF
 
-         WRITE(*,'(A,I5,A,I8,A,I8,A,A4,A,I7,A,I6)')
+         WRITE(*,'(A,I5,A,I12,A,I12,A,A4,A,I7,A,I6)')
      +        '  EVT #', NEVT, ' run=', NRUN, ' evt=', IEVT,
      +        ' top=', CHIDH, ' nd=', ND, ' banks=', NBANK
 
