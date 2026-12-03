@@ -1399,9 +1399,11 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
                 cand.electron_in.delta_phi_pos_rad = wrap_dphi(
                     std::atan2(best_extrap->xyz[1], best_extrap->xyz[0]),
                     cc.phi_rad);
-                cand.electron_in.delta_phi_dir_rad = wrap_dphi(
-                    std::atan2(best_extrap->dir[1], best_extrap->dir[0]),
-                    cc.phi_rad);
+                // Raw HPC clusters provide (R, phi, z) position without an
+                // independent shower-direction angle, so align delta_phi_dir
+                // with the extrapolated position residual rather than tangent dir.
+                cand.electron_in.delta_phi_dir_rad =
+                    cand.electron_in.delta_phi_pos_rad;
               } else {
                 cand.electron_in.delta_phi_dir_rad = wrap_dphi(
                     norm_phi(cand.pid_input.track.phi0), cc.phi_rad);
