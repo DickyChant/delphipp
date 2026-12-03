@@ -26,10 +26,48 @@ class BankDiffTests(unittest.TestCase):
             }
         ]
 
+    def _sample_short_dst(self, px: float = 1.25, pid: int = 211) -> list[dict]:
+        return [
+            {
+                "run": 47014,
+                "event": 1,
+                "visible_energy_gev": 91.2,
+                "is_bhabha": False,
+                "primary_vertex": [0.0, 0.0, 0.0],
+                "particles": [
+                    {"id": 1, "charge": 1, "pid": pid, "px": px, "py": -0.5, "pz": 0.25, "E": 1.4},
+                ],
+            }
+        ]
+
     def test_empty_inputs_fail(self) -> None:
         self.assertTrue(compare_banks([], [], TolerancePolicy()))
         empty_banks = [{"run": 1, "event": 1, "banks": []}]
         self.assertTrue(compare_banks(empty_banks, empty_banks, TolerancePolicy()))
+        empty_particles = [{"run": 1, "event": 1, "particles": []}]
+        self.assertTrue(compare_banks(empty_particles, empty_particles, TolerancePolicy()))
+
+    def test_banks_vs_particles_schema_mismatch_fails(self) -> None:
+        errs = compare_banks(
+            self._sample_event(),
+            self._sample_short_dst(),
+            TolerancePolicy(),
+        )
+        self.assertTrue(errs)
+
+    def test_short_dst_particles_match_and_diff(self) -> None:
+        self.assertEqual(
+            compare_banks(self._sample_short_dst(), self._sample_short_dst(), TolerancePolicy()),
+            [],
+        )
+        errs = compare_banks(
+            self._sample_short_dst(px=1.25, pid=211),
+            self._sample_short_dst(px=1.75, pid=13),
+            TolerancePolicy(default_atol=1e-4, default_rtol=1e-4),
+        )
+        self.assertEqual(len(errs), 2)
+        self.assertIn("pid", errs[0])
+        self.assertIn("px", errs[1])
 
     def test_exact_match_passes(self) -> None:
         errs = compare_banks(self._sample_event(), self._sample_event(), TolerancePolicy())

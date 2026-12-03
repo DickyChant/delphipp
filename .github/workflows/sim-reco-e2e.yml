@@ -20,6 +20,7 @@ on:
     paths:
       - ".github/workflows/sim-reco-e2e.yml"
       - "apps/delphipp_fz_words.cpp"
+      - "tools/bank_diff.py"
       - "tools/compare_rawd_words.py"
       - "tools/fortran_fz_dump.f"
       - "tools/fortran_rawd_fixture.f"
@@ -183,12 +184,19 @@ jobs:
             --csv-out "$PWD/e2e_reports/delphipp_synthetic.csv" \
             --hepmc-out "$PWD/e2e_reports/delphipp_synthetic.hepmc3"
 
+          echo "=== Determinism check on simana.fadsim via bank_diff.py ==="
+          ./build/apps/delphipp_reco --input "$PWD/sim_out/simana.fadsim" --out "$PWD/e2e_reports/fadsim_a.json"
+          ./build/apps/delphipp_reco --input "$PWD/sim_out/simana.fadsim" --out "$PWD/e2e_reports/fadsim_b.json"
+          python3 tools/bank_diff.py "$PWD/e2e_reports/fadsim_a.json" "$PWD/e2e_reports/fadsim_b.json" \
+            --policy tests/tolerance_policy_94d.json
+
           if [ -f "$PWD/sim_out/simana.sdst" ]; then
-            echo "=== Determinism check on simana.sdst via bank_diff.py ==="
-            ./build/apps/delphipp_reco --input "$PWD/sim_out/simana.sdst" --out "$PWD/e2e_reports/sdst_a.json"
-            ./build/apps/delphipp_reco --input "$PWD/sim_out/simana.sdst" --out "$PWD/e2e_reports/sdst_b.json"
-            python3 tools/bank_diff.py "$PWD/e2e_reports/sdst_a.json" "$PWD/e2e_reports/sdst_b.json" \
-              --policy tests/tolerance_policy_94d.json
+            echo "=== Determinism check on simana.sdst summary JSON ==="
+            ./build/apps/delphipp_reco --input "$PWD/sim_out/simana.sdst" \
+              --summary-json "$PWD/e2e_reports/sdst_a_summary.json"
+            ./build/apps/delphipp_reco --input "$PWD/sim_out/simana.sdst" \
+              --summary-json "$PWD/e2e_reports/sdst_b_summary.json"
+            diff -u "$PWD/e2e_reports/sdst_a_summary.json" "$PWD/e2e_reports/sdst_b_summary.json"
           fi
 
           echo "=== Probing live binary KAPACK condition database files on CVMFS ==="

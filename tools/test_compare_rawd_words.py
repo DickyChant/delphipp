@@ -53,10 +53,11 @@ class CompareRawdWordsTest(unittest.TestCase):
 
     def test_status_records_share_run_event_without_colliding(self):
         other = ("RAWD_EVENT 1 -47014 0 16\n"
-                 "RAWD_EVENT 2 -47014 0 26\n"
-                 + SAMPLE.replace("RAWD_EVENT 1", "RAWD_EVENT 3")
-                         .replace("RAWD_EVENT 2", "RAWD_EVENT 4"))
-        self.assertIn("16: 1, 26: 1", compare_words(other, other))
+                 "RAWD_EVENT 2 -47014 0 16\n"
+                 "RAWD_EVENT 3 -47014 0 26\n"
+                 + SAMPLE.replace("RAWD_EVENT 1", "RAWD_EVENT 4")
+                         .replace("RAWD_EVENT 2", "RAWD_EVENT 5"))
+        self.assertIn("16: 2, 26: 1", compare_words(other, other))
         with self.assertRaisesRegex(ValueError, "TOP record coverage differs"):
             compare_words(other, other.replace("0 26", "0 56"))
 

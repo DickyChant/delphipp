@@ -47,6 +47,87 @@ class TolerancePolicy:
         return atol, rtol, ignored
 
 
+def _compare_short_dst_events(
+    ref_events: list[dict[str, Any]],
+    cand_events: list[dict[str, Any]],
+    policy: TolerancePolicy,
+) -> list[str]:
+    errors: list[str] = []
+    if len(ref_events) != len(cand_events):
+        errors.append(
+            f"Event count mismatch: ref={len(ref_events)} cand={len(cand_events)}"
+        )
+
+    atol = policy.default_atol
+    rtol = policy.default_rtol
+
+    for ev_idx, (ref_ev, cand_ev) in enumerate(zip(ref_events, cand_events)):
+        ev_label = f"run={ref_ev.get('run')} evt={ref_ev.get('event', ev_idx)}"
+        if ref_ev.get("run") != cand_ev.get("run") or ref_ev.get("event") != cand_ev.get("event"):
+            errors.append(
+                f"[{ev_idx}] Event header mismatch: ref=({ref_ev.get('run')},{ref_ev.get('event')}) "
+                f"cand=({cand_ev.get('run')},{cand_ev.get('event')})"
+            )
+            continue
+
+        if "is_bhabha" in ref_ev or "is_bhabha" in cand_ev:
+            if ref_ev.get("is_bhabha") != cand_ev.get("is_bhabha"):
+                errors.append(
+                    f"[{ev_label}] is_bhabha mismatch: ref={ref_ev.get('is_bhabha')} cand={cand_ev.get('is_bhabha')}"
+                )
+
+        if "visible_energy_gev" in ref_ev or "visible_energy_gev" in cand_ev:
+            rv = ref_ev.get("visible_energy_gev")
+            cv = cand_ev.get("visible_energy_gev")
+            if rv is None or cv is None or not math.isclose(float(rv), float(cv), rel_tol=rtol, abs_tol=atol):
+                errors.append(
+                    f"[{ev_label}] visible_energy_gev mismatch: ref={rv} cand={cv} (atol={atol}, rtol={rtol})"
+                )
+
+        if "primary_vertex" in ref_ev or "primary_vertex" in cand_ev:
+            rpv = ref_ev.get("primary_vertex", [])
+            cpv = cand_ev.get("primary_vertex", [])
+            if len(rpv) != len(cpv):
+                errors.append(f"[{ev_label}] primary_vertex length mismatch: ref={len(rpv)} cand={len(cpv)}")
+            else:
+                for idx, (rx, cx) in enumerate(zip(rpv, cpv)):
+                    if not math.isclose(float(rx), float(cx), rel_tol=rtol, abs_tol=atol):
+                        errors.append(
+                            f"[{ev_label}] primary_vertex[{idx}] mismatch: ref={rx} cand={cx} (atol={atol}, rtol={rtol})"
+                        )
+
+        ref_particles = ref_ev.get("particles", [])
+        cand_particles = cand_ev.get("particles", [])
+        if len(ref_particles) != len(cand_particles):
+            errors.append(
+                f"[{ev_label}] Particle count mismatch: ref={len(ref_particles)} cand={len(cand_particles)}"
+            )
+            continue
+
+        for p_idx, (rp, cp) in enumerate(zip(ref_particles, cand_particles)):
+            for key in ("id", "charge", "pid"):
+                if rp.get(key) != cp.get(key):
+                    errors.append(
+                        f"[{ev_label}] Particle #{p_idx} {key}: ref={rp.get(key)} cand={cp.get(key)}"
+                    )
+            for key in ("px", "py", "pz", "E"):
+                if (key in rp) != (key in cp):
+                    errors.append(
+                        f"[{ev_label}] Particle #{p_idx} field {key} presence differs"
+                    )
+                    continue
+                if key in rp:
+                    rv = float(rp[key])
+                    cv = float(cp[key])
+                    if not math.isclose(rv, cv, rel_tol=rtol, abs_tol=atol):
+                        errors.append(
+                            f"[{ev_label}] Particle #{p_idx} {key}: "
+                            f"ref={rv} cand={cv} (atol={atol}, rtol={rtol})"
+                        )
+
+    return errors
+
+
 def compare_banks(
     ref_events: list[dict[str, Any]],
     cand_events: list[dict[str, Any]],
@@ -57,10 +138,17 @@ def compare_banks(
     if not ref_events or not cand_events:
         return ["No events to compare on one or both sides"]
 
-    if not any(e.get("banks") for e in ref_events) or not any(
-        e.get("banks") for e in cand_events
-    ):
+    ref_has_banks = any(e.get("banks") for e in ref_events)
+    cand_has_banks = any(e.get("banks") for e in cand_events)
+    if ref_has_banks != cand_has_banks:
         return ["No banks to compare on one or both sides"]
+
+    if not ref_has_banks:
+        ref_has_particles = any(e.get("particles") for e in ref_events)
+        cand_has_particles = any(e.get("particles") for e in cand_events)
+        if not ref_has_particles or not cand_has_particles:
+            return ["No banks or particles to compare on one or both sides"]
+        return _compare_short_dst_events(ref_events, cand_events, policy)
 
     if len(ref_events) != len(cand_events):
         errors.append(
