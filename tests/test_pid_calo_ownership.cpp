@@ -350,17 +350,18 @@ int main() {
       encode_tpc_hit(0, 5, pt->xyz[2], 68u, kAbst0, tpc_words);
     }
 
-    // Track 2: negative electron at p = 10.0 GeV/c, theta = 1.4763, aimed to
-    // hit HPC module phi_idx = 14 (center = 14.5 * 2*pi/24 = 3.796 rad) at
-    // r = 228 cm, with asymmetric radiative E_hpc = 7.3 GeV (E/p = 0.73 < 0.75).
+    // Track 2: negative electron at p = 10.0 GeV/c, theta chosen to match OD
+    // z = 15.0 cm (exact 0.5 ns TDC bin difference) at r_od = 199.25 cm, aimed
+    // at HPC module phi_idx = 14 (center = 14.5 * 2*pi/24 = 3.796 rad) with
+    // asymmetric radiative E_hpc = 7.3 GeV (E/p = 0.73 < 0.75).
     // Naive classify_charged sees E/p <= 0.75 -> Pion, while identify_electron
     // refines it to Electron using 9-layer HPC EM shower profile + spatial match.
     const float p_ele = 10.0f;
-    const float th_ele = 1.4763f;
+    const float th_ele = std::atan2(199.25f, 15.0f);
     const float pt_ele = p_ele * std::sin(th_ele);
     const float inv_r_ele = -bz / pt_ele;
     const float phi_hpc_ele = 14.5f * (kTwoPi / 24.0f);
-    const float phi0_ele = phi_hpc_ele - 0.5f * inv_r_ele * 228.0f;
+    const float phi0_ele = phi_hpc_ele - 0.5f * inv_r_ele * 199.25f;
     const PerigeeTrack trk_ele{
         .eps = 0.0f,
         .z0 = 0.0f,
@@ -381,10 +382,11 @@ int main() {
       encode_id_hit(r, std::atan2(pt->xyz[1], pt->xyz[0]), w, 14, id_words);
     }
     std::vector<std::int32_t> od_words;
-    encode_od_plank(14, 201.5f / std::tan(th_ele), od_words);
+    encode_od_plank(14, 15.0f, od_words);
 
     std::vector<std::int32_t> hpc_words;
-    encode_hpc_shower(2, 14, 21.6f, 7.3f, th_ele, hpc_words);
+    const float z_hpc_ele = 15.0f * (225.0f / 199.25f);
+    encode_hpc_shower(2, 14, z_hpc_ele, 7.3f, th_ele, hpc_words);
 
     // Unmatched neutral HAC cluster far from both tracks (iphi = 48 -> phi ~ pi)
     // wait: Track 2 is at phi ~ 3.796; put HAC at iphi = 25 -> phi ~ 1.67 rad
@@ -443,6 +445,12 @@ int main() {
         CHECK(std::fabs(e - e_naive_pion) > 0.25);  // strictly updated from naive pion mass
         CHECK(std::fabs((e * e - p2) - m_p * m_p) < 1e-3);
       } else if (ptcl.charge < 0) {
+        if (ptcl.pid != dst::ParticleTag::Electron) {
+          std::cerr << "Electron diagnostic: pid=" << static_cast<int>(ptcl.pid)
+                    << " pmag=" << pmag << " ecal=" << ptcl.ecal_energy_gev
+                    << " hcal=" << ptcl.hcal_energy_gev
+                    << " dedx=" << ptcl.tpc_dedx << '\n';
+        }
         CHECK(ptcl.pid == dst::ParticleTag::Electron);
         found_electron = true;
         const double m_e = static_cast<double>(dst::particle_mass_gev(dst::ParticleTag::Electron));
@@ -512,7 +520,7 @@ int main() {
   // and exact cluster energy conservation.
   // =========================================================================
   {
-    const float th = 1.4763f;
+    const float th = std::atan2(199.25f, 15.0f);
 
     // Track A: p = 2.5 GeV/c, q = +1, crossing TPC row 5 (r = 60 cm) at sector 0
     // center phi = 0.5236 rad and bending to phi ~ 0.6446 rad at HPC (r = 228 cm,
@@ -564,13 +572,13 @@ int main() {
     }
 
     std::vector<std::int32_t> od_words;
-    encode_od_plank(3, 201.5f / std::tan(th), od_words);
+    encode_od_plank(3, 15.0f, od_words);
 
     // ONE compatible HPC shower in module (z_ring=2, phi_idx=2 -> phi = 0.6545 rad):
     // Track A extrapolates directly into this module (dphi_pos < 0.015), while
     // Track B is at phi ~ 0.850 (compatible within 0.25 rad, but farther at dphi_pos ~ 0.17).
     std::vector<std::int32_t> hpc_words;
-    encode_hpc_shower(2, 2, 21.6f, 2.4f, th, hpc_words);
+    encode_hpc_shower(2, 2, 15.0f * (225.0f / 199.25f), 2.4f, th, hpc_words);
 
     // ONE genuinely unmatched HAC shower far away (iphi = 48 -> phi ~ pi)
     std::vector<std::int32_t> hac_words;
