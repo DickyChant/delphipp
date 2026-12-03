@@ -225,6 +225,7 @@ std::vector<ParsedZebraBank> scan_bank_material_segments(
     const std::vector<std::int32_t>& words,
     const std::vector<RelocSegment>& segs,
     bool big_endian,
+    bool allow_unknown,
     FzParseResult& result) {
   std::vector<ParsedZebraBank> banks;
   for (const auto& seg : segs) {
@@ -237,7 +238,8 @@ std::vector<ParsedZebraBank> scan_bank_material_segments(
       if (nl >= 0 && nl <= 256 && ns >= 0 && ns <= nl && nd >= 0 &&
           p + 6 + static_cast<std::size_t>(nd) <= seg.bk_end) {
         if (const auto idh = decode_hollerith_word(idh_u, big_endian)) {
-          if (known_bank_priority_set().contains(*idh) || (nd > 0 && nl <= 64)) {
+          if (known_bank_priority_set().contains(*idh) ||
+              (allow_unknown && nl <= 64)) {
             std::int32_t orig_l = 0;
             if (seg.orig_lo > 0 && p >= seg.bk_begin + 3) {
               orig_l = seg.orig_lo + static_cast<std::int32_t>(p - seg.bk_begin) - 3;
@@ -261,23 +263,132 @@ std::vector<ParsedZebraBank> scan_bank_material_slice(
     std::size_t begin_idx,
     std::size_t end_idx,
     bool big_endian,
+    bool allow_unknown,
     FzParseResult& result) {
   return scan_bank_material_segments(
       words,
       {RelocSegment{.orig_lo = 0, .bk_begin = begin_idx, .bk_end = end_idx}},
       big_endian,
+      allow_unknown,
       result);
 }
 
-bool parse_cernlib_fz_logical_records(const std::vector<std::int32_t>& words,
+class FzBlockSource {
+ public:
+  FzBlockSource(std::istream& in,
+                bool big_endian,
+                std::size_t phys_words,
+                bool eof_reached,
+                FzParseResult& res)
+      : in_(&in),
+        big_endian_(big_endian),
+        phys_words_(phys_words),
+        eof_(eof_reached),
+        res_(res),
+        raw_buf_(phys_words * 4u) {}
+
+  FzBlockSource(const std::vector<unsigned char>& buffered_bytes,
+                std::size_t start_off,
+                bool big_endian,
+                std::size_t phys_words,
+                FzParseResult& res)
+      : big_endian_(big_endian),
+        phys_words_(phys_words),
+        res_(res),
+        buffered_bytes_(&buffered_bytes),
+        buffered_off_(start_off) {}
+
+  bool append_next_block(std::vector<std::int32_t>& out_words) {
+    if (eof_) {
+      return false;
+    }
+    const std::size_t phys_bytes = phys_words_ * 4u;
+    const unsigned char* blk_ptr = nullptr;
+    std::size_t bytes_read = 0;
+
+    if (buffered_bytes_ != nullptr) {
+      if (buffered_off_ >= buffered_bytes_->size()) {
+        eof_ = true;
+        return false;
+      }
+      bytes_read = std::min(phys_bytes, buffered_bytes_->size() - buffered_off_);
+      blk_ptr = buffered_bytes_->data() + buffered_off_;
+      buffered_off_ += bytes_read;
+      if (bytes_read < phys_bytes || buffered_off_ >= buffered_bytes_->size()) {
+        eof_ = true;
+      }
+    } else {
+      in_->read(reinterpret_cast<char*>(raw_buf_.data()),
+                static_cast<std::streamsize>(phys_bytes));
+      bytes_read = static_cast<std::size_t>(in_->gcount());
+      res_.file_bytes += bytes_read;
+      if (bytes_read < phys_bytes) {
+        eof_ = true;
+      }
+      blk_ptr = raw_buf_.data();
+    }
+
+    if (bytes_read < 32u) {
+      return false;
+    }
+
+    const std::size_t avail_words = std::min(phys_words_, bytes_read / 4u);
+    std::size_t start_word = 0;
+    if (avail_words >= kSteeringHeaderWords &&
+        match_sync(blk_ptr, big_endian_)) {
+      ++res_.steering_blocks;
+      start_word = kSteeringHeaderWords;
+    } else {
+      ++res_.fast_blocks;
+    }
+
+    auto rd = big_endian_ ? rd_u32_be : rd_u32_le;
+    out_words.reserve(out_words.size() + (avail_words - start_word));
+    for (std::size_t w = start_word; w < avail_words; ++w) {
+      out_words.push_back(static_cast<std::int32_t>(rd(blk_ptr + w * 4u)));
+    }
+    return true;
+  }
+
+ private:
+  std::istream* in_ = nullptr;
+  bool big_endian_ = true;
+  std::size_t phys_words_ = 0;
+  bool eof_ = false;
+  FzParseResult& res_;
+  std::vector<unsigned char> raw_buf_;
+  const std::vector<unsigned char>* buffered_bytes_ = nullptr;
+  std::size_t buffered_off_ = 0;
+};
+
+bool parse_cernlib_fz_logical_records(std::vector<std::int32_t>& words,
+                                      FzBlockSource& block_source,
                                       bool big_endian,
                                       std::size_t max_events,
                                       FzParseResult& result) {
   constexpr std::uint32_t kCernlibCheckWord = 0x4640E400u;  // 12345.0f
   std::size_t verified_records = 0;
   std::int32_t seq_event = 1;
+  std::size_t pos = 0;
 
-  for (std::size_t pos = 0; pos + 12 <= words.size();) {
+  auto ensure_words = [&](std::size_t needed) -> bool {
+    while (words.size() - pos < needed) {
+      if (!block_source.append_next_block(words)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  auto compact_consumed = [&]() {
+    if (verified_records > 0 && pos >= 4096u) {
+      words.erase(words.begin(),
+                  words.begin() + static_cast<std::ptrdiff_t>(pos));
+      pos = 0;
+    }
+  };
+
+  while (ensure_words(12u)) {
     const std::int32_t nwlr = words[pos];
     const std::int32_t lrtyp = words[pos + 1];
     const std::uint32_t chk = static_cast<std::uint32_t>(words[pos + 2]);
@@ -293,84 +404,96 @@ bool parse_cernlib_fz_logical_records(const std::vector<std::int32_t>& words,
           10LL + nwuhio + nwseg + nwtx + nwtab + nwbk;
 
       if (nwlr >= 10 && nwtx >= 0 && nwseg >= 0 && nwtab >= 0 &&
-          nwbk >= 0 && nwuhio >= 0 && nwlr == expected_nwlr &&
-          pos + 2u + static_cast<std::size_t>(nwlr) <= words.size()) {
-        ++verified_records;
-        if (lentry == 0 || nwbk == 0) {
-          pos += 2u + static_cast<std::size_t>(nwlr);
+          nwbk >= 0 && nwuhio >= 0 && nwlr == expected_nwlr) {
+        const std::size_t total_rec_words = 2u + static_cast<std::size_t>(nwlr);
+        if (ensure_words(total_rec_words)) {
+          ++verified_records;
+          if (lentry == 0 || nwbk == 0) {
+            pos += total_rec_words;
+            compact_consumed();
+            continue;
+          }
+
+          const std::size_t uh_off = pos + 12u;
+          const std::size_t uh_len = static_cast<std::size_t>(nwuhio);
+          std::vector<std::int32_t> user_header;
+          if (uh_len > 1u) {
+            user_header.assign(
+                words.begin() + static_cast<std::ptrdiff_t>(uh_off + 1u),
+                words.begin() + static_cast<std::ptrdiff_t>(uh_off + uh_len));
+          }
+
+          const std::size_t tab_off = uh_off + uh_len +
+                                      static_cast<std::size_t>(nwseg) +
+                                      static_cast<std::size_t>(nwtx);
+          const std::size_t bk_off = tab_off + static_cast<std::size_t>(nwtab);
+          const auto segs = decode_reloc_segments(
+              words, tab_off, static_cast<std::size_t>(nwtab),
+              bk_off, static_cast<std::size_t>(nwbk));
+
+          auto ev_banks = scan_bank_material_segments(
+              words, segs, big_endian, /*allow_unknown=*/true, result);
+
+          bool has_event_top = false;
+          bool has_run_preamble = false;
+          std::string top_bank;
+          for (const auto& b : ev_banks) {
+            if (b.idh == "DTOP" || b.idh == "MINI" || b.idh == "TOP " ||
+                b.idh == "SIM_" || b.idh == "HEAD") {
+              has_event_top = true;
+              if (top_bank.empty()) {
+                top_bank = b.idh;
+              }
+            } else if (b.idh == "RUN " || b.idh == "CORR" || b.idh == "RUNH") {
+              has_run_preamble = true;
+            }
+          }
+          if (top_bank.empty() && !ev_banks.empty()) {
+            top_bank = ev_banks.front().idh;
+          }
+
+          if (has_run_preamble && !has_event_top) {
+            for (auto& b : ev_banks) {
+              result.preamble_banks.push_back(std::move(b));
+            }
+          } else if (!ev_banks.empty()) {
+            if (max_events > 0 && result.events.size() >= max_events) {
+              return true;
+            }
+            ParsedFzEvent ev;
+            ev.user_header = user_header;
+            ev.event_number = seq_event++;
+            ev.top_bank = std::move(top_bank);
+            if (user_header.size() >= 9) {
+              ev.run_number = user_header[5];
+              ev.event_number = user_header[8];
+              ev.has_header_event_number = true;
+            }
+            for (const auto& b : ev_banks) {
+              if (b.idh == "HEAD") {
+                update_event_header_from_head(b, ev);
+                ev.has_header_event_number = true;
+                break;
+              }
+            }
+            ev.banks = std::move(ev_banks);
+            result.events.push_back(std::move(ev));
+            pos += total_rec_words;
+            if (max_events > 0 && result.events.size() >= max_events) {
+              return true;
+            }
+            compact_consumed();
+            continue;
+          }
+
+          pos += total_rec_words;
+          compact_consumed();
           continue;
         }
-
-        const std::size_t uh_off = pos + 12u;
-        const std::size_t uh_len = static_cast<std::size_t>(nwuhio);
-        std::vector<std::int32_t> user_header;
-        if (uh_len > 1u) {
-          user_header.assign(words.begin() + static_cast<std::ptrdiff_t>(uh_off + 1u),
-                             words.begin() + static_cast<std::ptrdiff_t>(uh_off + uh_len));
-        }
-
-        const std::size_t tab_off = uh_off + uh_len +
-                                    static_cast<std::size_t>(nwseg) +
-                                    static_cast<std::size_t>(nwtx);
-        const std::size_t bk_off = tab_off + static_cast<std::size_t>(nwtab);
-        const auto segs = decode_reloc_segments(
-            words, tab_off, static_cast<std::size_t>(nwtab),
-            bk_off, static_cast<std::size_t>(nwbk));
-
-        auto ev_banks =
-            scan_bank_material_segments(words, segs, big_endian, result);
-
-        bool has_event_top = false;
-        bool has_run_preamble = false;
-        std::string top_bank;
-        for (const auto& b : ev_banks) {
-          if (b.idh == "DTOP" || b.idh == "MINI" || b.idh == "TOP " ||
-              b.idh == "SIM_" || b.idh == "HEAD") {
-            has_event_top = true;
-            if (top_bank.empty()) {
-              top_bank = b.idh;
-            }
-          } else if (b.idh == "RUN " || b.idh == "CORR" || b.idh == "RUNH") {
-            has_run_preamble = true;
-          }
-        }
-        if (top_bank.empty() && !ev_banks.empty()) {
-          top_bank = ev_banks.front().idh;
-        }
-
-        if (has_run_preamble && !has_event_top) {
-          for (auto& b : ev_banks) {
-            result.preamble_banks.push_back(std::move(b));
-          }
-        } else if (!ev_banks.empty()) {
-          if (max_events > 0 && result.events.size() >= max_events) {
-            return true;
-          }
-          ParsedFzEvent ev;
-          ev.user_header = user_header;
-          ev.event_number = seq_event++;
-          ev.top_bank = std::move(top_bank);
-          if (user_header.size() >= 9) {
-            ev.run_number = user_header[5];
-            ev.event_number = user_header[8];
-            ev.has_header_event_number = true;
-          }
-          for (const auto& b : ev_banks) {
-            if (b.idh == "HEAD") {
-              update_event_header_from_head(b, ev);
-              ev.has_header_event_number = true;
-              break;
-            }
-          }
-          ev.banks = std::move(ev_banks);
-          result.events.push_back(std::move(ev));
-        }
-
-        pos += 2u + static_cast<std::size_t>(nwlr);
-        continue;
       }
     }
     ++pos;
+    compact_consumed();
   }
 
   return verified_records > 0;
@@ -380,8 +503,10 @@ void scan_banks_in_words(const std::vector<std::int32_t>& words,
                          bool big_endian,
                          std::size_t max_events,
                          FzParseResult& result) {
-  std::vector<ParsedZebraBank> all_banks =
-      scan_bank_material_slice(words, 0, words.size(), big_endian, result);
+  // Unframed recovery scanning rejects unknown bank IDs (`allow_unknown = false`)
+  // so ASCII pilot words (e.g., "CERN") cannot cause false jumps over real banks.
+  std::vector<ParsedZebraBank> all_banks = scan_bank_material_slice(
+      words, 0, words.size(), big_endian, /*allow_unknown=*/false, result);
 
   std::string delimiter;
   if (result.bank_counts.contains("DTOP")) {
@@ -435,6 +560,195 @@ void scan_banks_in_words(const std::vector<std::int32_t>& words,
   flush_cur();
   if (max_events > 0 && result.events.size() > max_events) {
     result.events.resize(max_events);
+  }
+}
+
+bool try_parse_fz_exchange_records(const std::vector<std::int32_t>& block0_words,
+                                 FzBlockSource& block_source,
+                                 bool big_endian,
+                                 std::size_t max_events,
+                                 FzParseResult& res) {
+  if (block0_words.size() < 4 ||
+      static_cast<std::uint32_t>(block0_words[1]) < 1u ||
+      static_cast<std::uint32_t>(block0_words[1]) > 6u ||
+      static_cast<std::uint32_t>(block0_words[2]) > 1024u ||
+      static_cast<std::uint32_t>(block0_words[3]) > 16777216u ||
+      static_cast<std::uint64_t>(static_cast<std::uint32_t>(block0_words[0])) !=
+          2ULL + static_cast<std::uint32_t>(block0_words[2]) +
+                 static_cast<std::uint32_t>(block0_words[3])) {
+    return false;
+  }
+
+  std::vector<std::int32_t> cur_block = block0_words;
+  std::size_t cur_idx = 0;
+  auto read_word = [&]() -> std::optional<std::uint32_t> {
+    while (cur_idx >= cur_block.size()) {
+      cur_block.clear();
+      cur_idx = 0;
+      if (!block_source.append_next_block(cur_block)) {
+        return std::nullopt;
+      }
+    }
+    return static_cast<std::uint32_t>(cur_block[cur_idx++]);
+  };
+
+  while (true) {
+    const auto len_opt = read_word();
+    if (!len_opt.has_value()) {
+      break;
+    }
+    const std::uint32_t total_len = *len_opt;
+    if (total_len == 0u) {
+      cur_idx = cur_block.size();  // Zero padding to end of current physical block
+      continue;
+    }
+
+    const auto type_opt = read_word();
+    const auto nuh_opt = read_word();
+    const auto npay_opt = read_word();
+    if (!type_opt || !nuh_opt || !npay_opt) {
+      break;
+    }
+
+    const std::uint32_t rtype_u = *type_opt;
+    const std::uint32_t nuh = *nuh_opt;
+    const std::uint32_t npay = *npay_opt;
+    if (rtype_u < 1u || rtype_u > 6u ||
+        static_cast<std::uint64_t>(total_len) != 2ULL + nuh + npay) {
+      break;
+    }
+
+    std::vector<std::int32_t> user_header;
+    user_header.reserve(nuh);
+    bool truncated = false;
+    for (std::uint32_t i = 0; i < nuh; ++i) {
+      const auto w = read_word();
+      if (!w) {
+        truncated = true;
+        break;
+      }
+      user_header.push_back(static_cast<std::int32_t>(*w));
+    }
+    if (truncated) {
+      break;
+    }
+
+    std::vector<std::int32_t> payload;
+    payload.reserve(npay);
+    for (std::uint32_t i = 0; i < npay; ++i) {
+      const auto w = read_word();
+      if (!w) {
+        truncated = true;
+        break;
+      }
+      payload.push_back(static_cast<std::int32_t>(*w));
+    }
+    if (truncated) {
+      break;
+    }
+
+    const auto rtype = static_cast<FzRecordType>(rtype_u);
+    if (rtype == FzRecordType::Padding) {
+      continue;
+    }
+    if (rtype == FzRecordType::EndOfFile) {
+      break;
+    }
+    if (rtype != FzRecordType::EventNormal &&
+        rtype != FzRecordType::EventContinue) {
+      continue;
+    }
+
+    // Check if payload encodes pack_zebra_bank: [idn, idh, nl, ns, nd, status, links..., data...]
+    if (payload.size() >= 6) {
+      const std::int32_t nl = payload[2];
+      const std::int32_t ns = payload[3];
+      const std::int32_t nd = payload[4];
+      if (nl >= 0 && ns >= 0 && ns <= nl && nd >= 0 &&
+          payload.size() == static_cast<std::size_t>(6 + nl + nd)) {
+        if (const auto idh = decode_hollerith_word(
+                static_cast<std::uint32_t>(payload[1]), true)) {
+          ParsedZebraBank bank;
+          bank.idn = payload[0];
+          bank.idh_raw = payload[1];
+          bank.idh = *idh;
+          bank.nl = nl;
+          bank.ns = ns;
+          bank.nd = nd;
+          bank.status = payload[5];
+          std::size_t idx = 6;
+          for (std::int32_t j = 0; j < nl; ++j) {
+            bank.links.push_back(payload[idx++]);
+          }
+          for (std::int32_t k = 0; k < nd; ++k) {
+            const std::int32_t iw = payload[idx++];
+            bank.iwords.push_back(iw);
+            bank.fwords.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(iw)));
+          }
+
+          ParsedFzEvent ev;
+          ev.user_header = std::move(user_header);
+          if (ev.user_header.size() >= 2) {
+            ev.run_number = ev.user_header[0];
+            ev.event_number = ev.user_header[1];
+          }
+          if (*idh == "HEAD") {
+            update_event_header_from_head(bank, ev);
+          }
+          ev.banks.push_back(std::move(bank));
+          ++res.total_banks;
+          ++res.bank_counts[*idh];
+          res.events.push_back(std::move(ev));
+          if (max_events > 0 && res.events.size() >= max_events) {
+            break;
+          }
+          continue;
+        }
+      }
+    }
+
+    // Fallback: scan payload words directly for embedded ZEBRA banks
+    res.used_recovery_scan = true;
+    scan_banks_in_words(payload, big_endian, max_events, res);
+    if (max_events > 0 && res.events.size() >= max_events) {
+      break;
+    }
+  }
+
+  if (!res.events.empty()) {
+    res.parse_mode = res.used_recovery_scan ? FzParseMode::RecoveryHeuristicScan
+                                            : FzParseMode::VerifiedLogicalRecords;
+    return true;
+  }
+  return false;
+}
+
+void parse_from_block_source(std::vector<std::int32_t>& logical_words,
+                             FzBlockSource& block_source,
+                             bool big_endian,
+                             std::size_t max_events,
+                             FzParseResult& res) {
+  // 1. Try structured DELPHI++ FzExchangeWriter format if block 0 matches its pilot.
+  if (try_parse_fz_exchange_records(
+          logical_words, block_source, big_endian, max_events, res)) {
+    return;
+  }
+
+  // 2. Try exact CERNLIB ZEBRA FZ Exchange logical-record parsing (12345.0f pilot),
+  //    reading physical records incrementally and stopping as soon as max_events is met.
+  if (parse_cernlib_fz_logical_records(
+          logical_words, block_source, big_endian, max_events, res)) {
+    res.parse_mode = FzParseMode::VerifiedLogicalRecords;
+    res.used_recovery_scan = false;
+    return;
+  }
+
+  // 3. Fallback: unframed heuristic recovery scan on the unwrapped stream
+  //    (requires buffering all blocks to choose a global event delimiter).
+  res.used_recovery_scan = true;
+  scan_banks_in_words(logical_words, big_endian, max_events, res);
+  if (!res.events.empty() || !res.preamble_banks.empty()) {
+    res.parse_mode = FzParseMode::RecoveryHeuristicScan;
   }
 }
 
@@ -542,17 +856,67 @@ std::map<std::string, std::int32_t> ParsedFzEvent::populate_zebra_store(
 
 FzParseResult parse_fz_stream(std::istream& in, std::size_t max_events) {
   FzParseResult res;
-  std::vector<unsigned char> buf(
-      (std::istreambuf_iterator<char>(in)),
-      std::istreambuf_iterator<char>());
-  res.file_bytes = buf.size();
-  if (buf.size() < 32) {
+  std::array<unsigned char, 32> first_hdr{};
+  in.read(reinterpret_cast<char*>(first_hdr.data()),
+          static_cast<std::streamsize>(first_hdr.size()));
+  const std::size_t first_read = static_cast<std::size_t>(in.gcount());
+  if (first_read < 32u) {
+    res.file_bytes = first_read;
     return res;
   }
 
+  const bool match_be0 = match_sync(first_hdr.data(), true);
+  const bool match_le0 = !match_be0 && match_sync(first_hdr.data(), false);
+  if (match_be0 || match_le0) {
+    const bool big_endian = match_be0;
+    res.detected_zebra_fz = true;
+    res.is_big_endian = big_endian;
+    auto rd = big_endian ? rd_u32_be : rd_u32_le;
+
+    const std::uint32_t raw_len = rd(first_hdr.data() + 16);
+    const std::uint32_t phys_words_u = (raw_len & 0x00FFFFFFu);
+    res.physical_record_words =
+        (phys_words_u >= 16u && phys_words_u <= 65536u) ? phys_words_u : 900u;
+    const std::size_t phys_words = static_cast<std::size_t>(res.physical_record_words);
+    const std::size_t phys_bytes = phys_words * 4u;
+
+    std::vector<unsigned char> block0(phys_bytes);
+    std::copy(first_hdr.begin(), first_hdr.end(), block0.begin());
+    const std::size_t rem_bytes = phys_bytes - 32u;
+    in.read(reinterpret_cast<char*>(block0.data() + 32u),
+            static_cast<std::streamsize>(rem_bytes));
+    const std::size_t rem_read = static_cast<std::size_t>(in.gcount());
+    const std::size_t block0_bytes = 32u + rem_read;
+    res.file_bytes = block0_bytes;
+    const bool eof_after_b0 = (rem_read < rem_bytes);
+
+    ++res.steering_blocks;
+    const std::size_t avail_words = std::min(phys_words, block0_bytes / 4u);
+    std::vector<std::int32_t> logical_words;
+    if (avail_words > kSteeringHeaderWords) {
+      logical_words.reserve(avail_words - kSteeringHeaderWords);
+      for (std::size_t w = kSteeringHeaderWords; w < avail_words; ++w) {
+        logical_words.push_back(
+            static_cast<std::int32_t>(rd(block0.data() + w * 4u)));
+      }
+    }
+
+    FzBlockSource block_source(in, big_endian, phys_words, eof_after_b0, res);
+    parse_from_block_source(
+        logical_words, block_source, big_endian, max_events, res);
+    return res;
+  }
+
+  // Fallback for streams with leading bytes before the first ZEBRA sync block
+  std::vector<unsigned char> buf(first_hdr.begin(), first_hdr.end());
+  buf.insert(buf.end(),
+             std::istreambuf_iterator<char>(in),
+             std::istreambuf_iterator<char>());
+  res.file_bytes = buf.size();
+
   bool big_endian = true;
   std::size_t first_off = buf.size();
-  for (std::size_t off = 0; off + 32 <= buf.size(); off += 4) {
+  for (std::size_t off = 4; off + 32 <= buf.size(); off += 4) {
     if (match_sync(buf.data() + off, true)) {
       big_endian = true;
       first_off = off;
@@ -571,117 +935,17 @@ FzParseResult parse_fz_stream(std::istream& in, std::size_t max_events) {
   res.detected_zebra_fz = true;
   res.is_big_endian = big_endian;
   auto rd = big_endian ? rd_u32_be : rd_u32_le;
-
   const std::uint32_t raw_len = rd(buf.data() + first_off + 16);
   const std::uint32_t phys_words_u = (raw_len & 0x00FFFFFFu);
   res.physical_record_words =
-      (phys_words_u >= 16 && phys_words_u <= 65536) ? phys_words_u : 900u;
+      (phys_words_u >= 16u && phys_words_u <= 65536u) ? phys_words_u : 900u;
   const std::size_t phys_words = static_cast<std::size_t>(res.physical_record_words);
-  const std::size_t phys_bytes = phys_words * 4u;
 
-  // Unwrap steering headers and collect logical word stream
+  FzBlockSource block_source(buf, first_off, big_endian, phys_words, res);
   std::vector<std::int32_t> logical_words;
-  logical_words.reserve(buf.size() / 4u);
-
-  for (std::size_t off = first_off; off + 32 <= buf.size(); off += phys_bytes) {
-    const std::size_t avail_words =
-        std::min(phys_words, (buf.size() - off) / 4u);
-    std::size_t start_word = 0;
-    if (avail_words >= kSteeringHeaderWords &&
-        match_sync(buf.data() + off, big_endian)) {
-      ++res.steering_blocks;
-      start_word = kSteeringHeaderWords;
-    } else {
-      ++res.fast_blocks;
-    }
-    for (std::size_t w = start_word; w < avail_words; ++w) {
-      logical_words.push_back(static_cast<std::int32_t>(rd(buf.data() + off + w * 4u)));
-    }
-  }
-
-  // First try structured DELPHI++ FzExchangeReader format if block 0 matches its exact pilot layout:
-  // [total_len (= 2 + nuh + npay), type (1..6), nuh, npay]
-  if (logical_words.size() >= 4 &&
-      static_cast<std::uint32_t>(logical_words[1]) >= 1u &&
-      static_cast<std::uint32_t>(logical_words[1]) <= 6u &&
-      static_cast<std::uint32_t>(logical_words[2]) <= 1024u &&
-      static_cast<std::uint32_t>(logical_words[3]) < logical_words.size() &&
-      static_cast<std::uint32_t>(logical_words[0]) ==
-          2u + static_cast<std::uint32_t>(logical_words[2]) +
-               static_cast<std::uint32_t>(logical_words[3])) {
-    in.clear();
-    in.seekg(static_cast<std::streamoff>(first_off));
-    FzExchangeReader reader(in);
-    while (auto rec = reader.next_record()) {
-      if (rec->type != FzRecordType::EventNormal &&
-          rec->type != FzRecordType::EventContinue) {
-        continue;
-      }
-      // Check if payload encodes pack_zebra_bank: [idn, idh, nl, ns, nd, status, links..., data...]
-      if (rec->payload.size() >= 6) {
-        const std::int32_t nl = rec->payload[2];
-        const std::int32_t ns = rec->payload[3];
-        const std::int32_t nd = rec->payload[4];
-        if (nl >= 0 && ns >= 0 && ns <= nl && nd >= 0 &&
-            rec->payload.size() == static_cast<std::size_t>(6 + nl + nd)) {
-          if (const auto idh = decode_hollerith_word(
-                  static_cast<std::uint32_t>(rec->payload[1]), true)) {
-            ParsedZebraBank bank;
-            bank.idn = rec->payload[0];
-            bank.idh_raw = rec->payload[1];
-            bank.idh = *idh;
-            bank.nl = nl;
-            bank.ns = ns;
-            bank.nd = nd;
-            bank.status = rec->payload[5];
-            std::size_t idx = 6;
-            for (std::int32_t j = 0; j < nl; ++j) {
-              bank.links.push_back(rec->payload[idx++]);
-            }
-            for (std::int32_t k = 0; k < nd; ++k) {
-              const std::int32_t iw = rec->payload[idx++];
-              bank.iwords.push_back(iw);
-              bank.fwords.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(iw)));
-            }
-
-            ParsedFzEvent ev;
-            ev.user_header = rec->user_header;
-            if (rec->user_header.size() >= 2) {
-              ev.run_number = rec->user_header[0];
-              ev.event_number = rec->user_header[1];
-            }
-            if (*idh == "HEAD") {
-              update_event_header_from_head(bank, ev);
-            }
-            ev.banks.push_back(std::move(bank));
-            ++res.total_banks;
-            ++res.bank_counts[*idh];
-            res.events.push_back(std::move(ev));
-            if (max_events > 0 && res.events.size() >= max_events) {
-              return res;
-            }
-            continue;
-          }
-        }
-      }
-      // Fallback: scan payload words directly for embedded ZEBRA banks
-      scan_banks_in_words(rec->payload, big_endian, max_events, res);
-      if (max_events > 0 && res.events.size() >= max_events) {
-        return res;
-      }
-    }
-    if (!res.events.empty()) {
-      return res;
-    }
-  }
-
-  // First try exact CERNLIB ZEBRA FZ Exchange logical-record parsing (12345.0f pilot)
-  if (parse_cernlib_fz_logical_records(logical_words, big_endian, max_events, res)) {
-    return res;
-  }
-
-  // Fallback: scan unwrapped stream directly for synthetic non-pilot ZEBRA bank tests
-  scan_banks_in_words(logical_words, big_endian, max_events, res);
+  block_source.append_next_block(logical_words);
+  parse_from_block_source(
+      logical_words, block_source, big_endian, max_events, res);
   return res;
 }
 
