@@ -76,8 +76,9 @@ std::optional<ExtrapolatedPoint> propagate_to_cylinder(
     s_xy = std::sqrt(R * R - eps * eps);
   } else {
     // Exact chord relation for a helix from perigee (r0 = |eps|, dr/ds = 0):
-    //   r^2(s) = eps^2 + (1 - k*eps) * (2/k)^2 * sin^2(k*s/2)
-    const double denom = 1.0 - k * eps;
+    //   x0 = -eps * sin(phi0), y0 = eps * cos(phi0)
+    //   r^2(s) = eps^2 + (1 + k*eps) * (2/k)^2 * sin^2(k*s/2)
+    const double denom = 1.0 + k * eps;
     if (denom <= 0.0) {
       return std::nullopt;
     }

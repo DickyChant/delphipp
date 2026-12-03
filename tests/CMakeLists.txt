@@ -1,6 +1,13 @@
 # SPDX-FileCopyrightText: 2026 DELPHI++ Contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# Keep standard assert() active in all test executables even under RelWithDebInfo / Release.
+if(MSVC)
+  add_compile_options(/UNDEBUG)
+else()
+  add_compile_options(-UNDEBUG)
+endif()
+
 add_executable(test_zebra_store test_zebra_store.cpp)
 target_link_libraries(test_zebra_store PRIVATE delphipp::core)
 add_test(NAME zebra_store COMMAND test_zebra_store)
@@ -162,3 +169,7 @@ else()
   target_compile_options(test_pid_calo_ownership PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 endif()
 add_test(NAME pid_calo_ownership COMMAND test_pid_calo_ownership)
+
+add_executable(test_assert_active_control test_assert_active_control.cpp)
+add_test(NAME assert_active_control COMMAND test_assert_active_control)
+set_tests_properties(assert_active_control PROPERTIES WILL_FAIL TRUE)

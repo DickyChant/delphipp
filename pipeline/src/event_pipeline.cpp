@@ -1252,6 +1252,7 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
               .tpc_num_wires = tpc_hits,
               .rich_liquid = rich_liq,
               .rich_gas = rich_gas,
+              .rich_chi2_override = std::nullopt,
           },
           .n_vd_hits = vd_hits,
       });
@@ -1283,6 +1284,7 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       out.tanagra.add_tkr(TkrBank{
           .charge = c.pid_input.charge,
           .perigee_params = {trk.eps, trk.z0, trk.theta, trk.phi0, trk.inv_r},
+          .te_refs = {},
       });
     }
   }
