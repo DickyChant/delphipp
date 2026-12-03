@@ -20,7 +20,9 @@ on:
     paths:
       - ".github/workflows/sim-reco-e2e.yml"
       - "apps/delphipp_fz_words.cpp"
+      - "apps/delphipp_reco.cpp"
       - "apps/delphipp_sim.cpp"
+      - "pipeline/**"
       - "sim/**"
       - "tools/bank_diff.py"
       - "tools/compare_rawd_words.py"
@@ -160,6 +162,7 @@ jobs:
             ./build/apps/delphipp_fz_inspect "$f" | tee "$PWD/e2e_reports/${base}_inspect.json"
             ./build/apps/delphipp_reco \
               --input "$f" \
+              --include-truth-records \
               --verbose \
               --out "$PWD/e2e_reports/${base}_reco.json" \
               --summary-json "$PWD/e2e_reports/${base}_summary.json" \
