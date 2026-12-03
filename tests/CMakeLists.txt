@@ -145,3 +145,11 @@ else()
   target_compile_options(test_sim_cli_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 add_test(NAME sim_cli_roundtrip COMMAND test_sim_cli_roundtrip)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(
+  NAME cli_delphipp_reco
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_delphipp_reco_cli.py
+          --reco $<TARGET_FILE:delphipp_reco>
+          --sim $<TARGET_FILE:delphipp_sim_cli>
+)

@@ -80,6 +80,35 @@ class CompareFortranCppTest(unittest.TestCase):
         ok, report = compare_reports(SAMPLE_FADSIM_MIXED, cpp_summary, "simana.fadsim")
         self.assertTrue(ok, report)
 
+    def test_fadsim_physics_only_summary_with_associated_truth(self) -> None:
+        cpp_summary = {
+            "physical_record_words": 3840,
+            "include_truth_records": False,
+            "events_count": 2,
+            "events": [
+                {
+                    "index": 1,
+                    "run": -47014,
+                    "event": 0,
+                    "top_bank": "TOP",
+                    "zebra_banks": 4,
+                    "raw_blocklets": 0,
+                    "associated_truth": {"present": True, "top_bank": "SIM_", "run": -47014, "event": 0},
+                },
+                {
+                    "index": 2,
+                    "run": -47014,
+                    "event": 1,
+                    "top_bank": "TOP",
+                    "zebra_banks": 1132,
+                    "raw_blocklets": 14,
+                    "associated_truth": {"present": True, "top_bank": "SIM_", "run": -47014, "event": 1},
+                },
+            ],
+        }
+        ok, report = compare_reports(SAMPLE_FADSIM_MIXED, cpp_summary, "simana.fadsim.reco_only")
+        self.assertTrue(ok, report)
+
     def test_bank_and_raw_stat_mismatch_fails(self) -> None:
         bad_sdst = {
             "physical_record_words": 3840,

@@ -76,8 +76,13 @@ def parse_fortran_dump(text: str) -> tuple[list[FortranEvent], int]:
 
 def compare_reports(fortran_text: str, cpp_summary: dict[str, Any], label: str) -> tuple[bool, str]:
     f_all, f_raw_total = parse_fortran_dump(fortran_text)
-    f_phys = [e for e in f_all if e.top not in NON_EVENT_BANKS]
+    include_truth = bool(cpp_summary.get("include_truth_records", True))
+    f_phys = [
+        e for e in f_all
+        if e.top not in NON_EVENT_BANKS and (include_truth or e.top != "SIM_")
+    ]
     f_other = [e for e in f_all if e.top in NON_EVENT_BANKS]
+    f_sim_skipped = [e for e in f_all if not include_truth and e.top == "SIM_"]
     f_total = len(f_phys) if f_all else f_raw_total
 
     c_events = cpp_summary.get("events", [])
@@ -85,7 +90,7 @@ def compare_reports(fortran_text: str, cpp_summary: dict[str, Any], label: str) 
 
     lines = [
         f"=== Fortran CERNLIB vs DELPHI++ C++20 Cross-Check ({label}) ===",
-        f"  Fortran FZIN records      : total={f_raw_total}, physics_and_sim={f_total}, preamble={len(f_other)}",
+        f"  Fortran FZIN records      : total={f_raw_total}, compared={f_total}, preamble={len(f_other)}, sim_truth={len(f_sim_skipped)}",
         f"  C++20 FZ parser events    : {c_total} (phys_words={cpp_summary.get('physical_record_words')})",
     ]
     if f_other:
