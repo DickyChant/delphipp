@@ -134,6 +134,19 @@ void encode_vd_rphi_hit(float r_cm,
   out.push_back(static_cast<std::int32_t>(w));
 }
 
+void encode_vd_z_hit(float z_cm,
+                     std::int32_t layer_0,
+                     std::int32_t mod_0,
+                     std::vector<std::int32_t>& out) {
+  const auto strip = static_cast<std::uint32_t>(
+      std::clamp<long long>(std::llround(z_cm / 0.0050f), 0LL, 1023LL));
+  const std::uint32_t w = (1u << 25) |
+                          (static_cast<std::uint32_t>(layer_0) << 23) |
+                          (static_cast<std::uint32_t>(mod_0) << 18) |
+                          (strip << 8) | 60u;
+  out.push_back(static_cast<std::int32_t>(w));
+}
+
 void encode_id_hit(float r_cm,
                    float phi_rad,
                    std::int32_t wire_0,
@@ -541,8 +554,8 @@ int main() {
         .phi0 = phi_a,
         .inv_r = inv_r_a,
     };
-    // Track B: phi0 = 0.850 (VD mod 2 + ID sec 3 + OD plank 3), q = -1, p = 15 GeV
-    // Separated from Track A by > 0.32 rad (> 0.28 TrackCluster window), yet
+    // Track B: phi0 = 0.850 (VD mod 2/3 + outer ID sec 3), q = -1, p = 2.0 GeV
+    // Separated from Track A by > 0.30 rad (> 0.28 TrackCluster window), yet
     // BOTH Track A and Track B lie within < 0.25 rad of the HPC shower at phi = 0.6545!
     const float phi_b = 0.850f;
     const PerigeeTrack trk_b{
@@ -550,7 +563,7 @@ int main() {
         .z0 = 0.0f,
         .theta = th,
         .phi0 = phi_b,
-        .inv_r = -bz / (15.0f * std::sin(th)),
+        .inv_r = -bz / (2.0f * std::sin(th)),
     };
 
     std::vector<std::int32_t> vd_words;
@@ -562,6 +575,13 @@ int main() {
       encode_vd_rphi_hit(r, std::atan2(pa->xyz[1], pa->xyz[0]), l, 1, vd_words);
       encode_vd_rphi_hit(r, std::atan2(pb->xyz[1], pb->xyz[0]), l, 2, vd_words);
     }
+    // Give Track B a z-side VD hit in mod 3 (phi = 0.9163 > 0.39 rad from Track A)
+    {
+      const float r2 = reco::vd::kLayerRadiiCm[2];
+      const auto pb2 = propagate_to_cylinder(trk_b, r2);
+      CHECK(pb2.has_value());
+      encode_vd_z_hit(pb2->xyz[2], 2, 3, vd_words);
+    }
 
     std::vector<std::int32_t> tpc_words;
     for (int sample = 0; sample < 8; ++sample) {
@@ -569,15 +589,12 @@ int main() {
     }
 
     std::vector<std::int32_t> id_words;
-    for (int w = 0; w < 6; ++w) {
+    for (int w = 18; w < 24; ++w) {
       const float r = 11.8f + static_cast<float>(w) * (10.5f / 23.0f);
       const auto pb = propagate_to_cylinder(trk_b, r);
       CHECK(pb.has_value());
       encode_id_hit(r, std::atan2(pb->xyz[1], pb->xyz[0]), w, 3, id_words);
     }
-
-    std::vector<std::int32_t> od_words;
-    encode_od_plank(3, z_tpc_a * (199.25f / 60.0f), od_words);
 
     // ONE compatible HPC shower in module (z_ring=2, phi_idx=2 -> phi = 0.6545 rad):
     // Track A extrapolates directly into this module (dphi_pos < 0.025), while
@@ -595,7 +612,6 @@ int main() {
             {6, {"RVD ", wrap_blocklet(reco::vd::kDetectorId, vd_words)}},
             {7, {"RID ", wrap_blocklet(reco::id::kDetectorId, id_words)}},
             {8, {"RTPC", wrap_blocklet(reco::tpc::kDetectorId, tpc_words)}},
-            {10, {"ROD ", wrap_blocklet(reco::od::kDetectorId, od_words)}},
             {11, {"RHPC", wrap_blocklet(reco::hpc::kDetectorId, hpc_words)}},
             {13, {"RHAC", wrap_hac_blocklet(hac_words)}},
         });
