@@ -207,8 +207,22 @@ std::size_t write_cernlib_fz_stream(std::ostream& out,
     throw std::invalid_argument("Invalid CERNLIB FZ physical record size");
   }
 
-  std::vector<std::uint32_t> logical_words;
-  std::vector<std::size_t> lr_starts;
+  std::vector<std::uint32_t> block_words(phys_words, 0u);
+  std::vector<std::byte> block_bytes(phys_words * 4u);
+  std::uint32_t blk_idx = 0;
+  std::size_t bytes_written = 0;
+
+  auto flush_raw_block = [&]() {
+    for (std::size_t i = 0; i < phys_words; ++i) {
+      io::write_be32(
+          block_words[i],
+          std::span<std::byte, 4>(block_bytes.data() + i * 4u, 4u));
+    }
+    out.write(reinterpret_cast<const char*>(block_bytes.data()),
+              static_cast<std::streamsize>(block_bytes.size()));
+    bytes_written += block_bytes.size();
+    ++blk_idx;
+  };
 
   for (const auto& ev : events) {
     std::vector<std::uint32_t> mat;
@@ -221,13 +235,15 @@ std::size_t write_cernlib_fz_stream(std::ostream& out,
       const std::int32_t nl = std::max<std::int32_t>(b.nl, 0);
       const std::int32_t nd = std::max<std::int32_t>(
           b.nd, static_cast<std::int32_t>(b.iwords.size()));
+      // ZEBRA bank material starts with 1 I/O control word at LQ(L - NL - 1).
       const std::int32_t new_l =
-          kRelocOrigBase + static_cast<std::int32_t>(cur_off) + nl;
+          kRelocOrigBase + static_cast<std::int32_t>(cur_off) + 1 + nl;
       bank_orig_l[i] = new_l;
       if (b.orig_addr > 0) {
         addr_map[b.orig_addr] = new_l;
       }
-      cur_off += static_cast<std::size_t>(nl) + 9u + static_cast<std::size_t>(nd);
+      cur_off += 1u + static_cast<std::size_t>(nl) + 9u +
+                 static_cast<std::size_t>(nd);
     }
 
     mat.reserve(cur_off);
@@ -244,6 +260,13 @@ std::size_t write_cernlib_fz_stream(std::ostream& out,
         const auto it = addr_map.find(old_addr);
         return (it != addr_map.end()) ? it->second : 0;
       };
+
+      // ZEBRA LQ(L-NL-1) I/O control word: upper 16 bits = -B (1) or -I (2),
+      // lower 16 bits = NOFF = NIO + NL + 12 (with NIO=0).
+      const std::uint32_t io_type = (nl == 0) ? 1u : 2u;
+      const std::uint32_t io_word =
+          (io_type << 16) | static_cast<std::uint32_t>(nl + 12);
+      mat.push_back(io_word);
 
       // ZEBRA memory order: LQ(L-NL)..LQ(L-1), LQ(L)=next, LQ(L+1)=up, LQ(L+2)=origin
       for (std::int32_t j = nl; j >= 1; --j) {
@@ -280,7 +303,7 @@ std::size_t write_cernlib_fz_stream(std::ostream& out,
       iuhead[i] = ev.user_header[i];
     }
     if (ev.user_header.size() < 9u) {
-      iuhead[3] = 16;
+      iuhead[3] = (ev.event_number > 0 && ev.top_bank == "TOP ") ? 1 : 16;
       iuhead[4] = 4;
     }
     iuhead[5] = ev.run_number;    // IUHEAD(6)
@@ -292,85 +315,76 @@ std::size_t write_cernlib_fz_stream(std::ostream& out,
     const std::int32_t lentry = select_entry_addr(ev, bank_orig_l);
     const std::int32_t nwlr = 10 + nwuhio + nwtab + nwbk;
 
-    lr_starts.push_back(logical_words.size());
-    logical_words.push_back(static_cast<std::uint32_t>(nwlr));
-    logical_words.push_back(2u);  // EventNormal
-    logical_words.push_back(kCernlibCheckWord);
-    logical_words.push_back(kCernlibPilotVersion);
-    logical_words.push_back(0u);
-    logical_words.push_back(0u);
-    logical_words.push_back(0u);  // nwtx
-    logical_words.push_back(0u);  // nwseg
-    logical_words.push_back(static_cast<std::uint32_t>(nwtab));
-    logical_words.push_back(static_cast<std::uint32_t>(nwbk));
-    logical_words.push_back(static_cast<std::uint32_t>(lentry));
-    logical_words.push_back(static_cast<std::uint32_t>(nwuhio));
+    std::vector<std::uint32_t> lr_words;
+    lr_words.reserve(2u + static_cast<std::size_t>(nwlr));
+    lr_words.push_back(static_cast<std::uint32_t>(nwlr));
+    lr_words.push_back(2u);  // EventNormal
+    lr_words.push_back(kCernlibCheckWord);
+    lr_words.push_back(kCernlibPilotVersion);
+    lr_words.push_back(0u);
+    lr_words.push_back(0u);
+    lr_words.push_back(0u);  // nwtx
+    lr_words.push_back(0u);  // nwseg
+    lr_words.push_back(static_cast<std::uint32_t>(nwtab));
+    lr_words.push_back(static_cast<std::uint32_t>(nwbk));
+    lr_words.push_back(static_cast<std::uint32_t>(lentry));
+    lr_words.push_back(static_cast<std::uint32_t>(nwuhio));
 
-    logical_words.push_back(2u);  // I/O descriptor: integer user header
+    lr_words.push_back(2u);  // I/O descriptor: integer user header
     for (const std::int32_t u : iuhead) {
-      logical_words.push_back(static_cast<std::uint32_t>(u));
+      lr_words.push_back(static_cast<std::uint32_t>(u));
     }
 
     if (nwtab == 2) {
-      logical_words.push_back(static_cast<std::uint32_t>(kRelocOrigBase));
-      logical_words.push_back(static_cast<std::uint32_t>(kRelocOrigBase + nwbk));
+      lr_words.push_back(static_cast<std::uint32_t>(kRelocOrigBase));
+      lr_words.push_back(static_cast<std::uint32_t>(kRelocOrigBase + nwbk));
     }
-    logical_words.insert(logical_words.end(), mat.begin(), mat.end());
-  }
+    lr_words.insert(lr_words.end(), mat.begin(), mat.end());
 
-  // Trailing EndOfFile marker record (type 5)
-  lr_starts.push_back(logical_words.size());
-  logical_words.push_back(4u);
-  logical_words.push_back(static_cast<std::uint32_t>(io::FzRecordType::EndOfFile));
+    // CERNLIB ZEBRA FZ Exchange block framing:
+    //   NT    = 8 + NWDS (steering header + logical record words)
+    //   NFAST = (NT - 1) / NWPHR
+    //   NALL  = NWPHR * (NFAST + 1)
+    //   NWPAD = NALL - NT - 1 (padding record type 5 fills remainder of block)
+    const std::size_t nt = io::kSteeringHeaderWords + lr_words.size();
+    const std::size_t nfast = (nt - 1u) / phys_words;
+    const std::size_t nall = phys_words * (nfast + 1u);
+    const std::size_t rem = nall - nt;
 
-  const std::size_t payload_cap = phys_words - io::kSteeringHeaderWords;
-  std::size_t offset = 0;
-  std::size_t lr_cursor = 0;
-  std::uint32_t blk_idx = 0;
-  std::size_t bytes_written = 0;
-  std::vector<std::byte> block_bytes(phys_words * 4u);
-
-  while (offset < logical_words.size()) {
-    while (lr_cursor < lr_starts.size() && lr_starts[lr_cursor] < offset) {
-      ++lr_cursor;
-    }
-    std::uint32_t pilot_off = 0u;
-    if (lr_cursor < lr_starts.size() &&
-        lr_starts[lr_cursor] < offset + payload_cap) {
-      pilot_off = static_cast<std::uint32_t>(
-          io::kSteeringHeaderWords + (lr_starts[lr_cursor] - offset));
+    std::vector<std::uint32_t> padded;
+    padded.reserve(lr_words.size() + rem);
+    padded.insert(padded.end(), lr_words.begin(), lr_words.end());
+    if (rem == 1u) {
+      padded.push_back(0u);  // 1-word implied type-5 padding
+    } else if (rem >= 2u) {
+      padded.push_back(static_cast<std::uint32_t>(rem - 1u));
+      padded.push_back(5u);  // ZEBRA FZ padding record
+      padded.resize(padded.size() + (rem - 2u), 0u);
     }
 
-    std::vector<std::uint32_t> blk;
-    blk.reserve(phys_words);
-    for (const std::uint32_t sw : io::kFzSyncWords) {
-      blk.push_back(sw);
+    // Steering block (word 7 = NWTOLR = 8, word 8 = NFAST)
+    std::fill(block_words.begin(), block_words.end(), 0u);
+    for (std::size_t i = 0; i < io::kFzSyncWords.size(); ++i) {
+      block_words[i] = io::kFzSyncWords[i];
     }
-    blk.push_back(static_cast<std::uint32_t>(phys_words));
-    blk.push_back(blk_idx);
-    blk.push_back(0u);
-    blk.push_back(pilot_off);
+    block_words[4] = static_cast<std::uint32_t>(phys_words);
+    block_words[5] = blk_idx;
+    block_words[6] = static_cast<std::uint32_t>(io::kSteeringHeaderWords);
+    block_words[7] = static_cast<std::uint32_t>(nfast);
 
-    const std::size_t chunk =
-        std::min(payload_cap, logical_words.size() - offset);
-    blk.insert(blk.end(),
-               logical_words.begin() + static_cast<std::ptrdiff_t>(offset),
-               logical_words.begin() + static_cast<std::ptrdiff_t>(offset + chunk));
-    while (blk.size() < phys_words) {
-      blk.push_back(0u);
+    const std::size_t first_cap = phys_words - io::kSteeringHeaderWords;
+    std::copy_n(padded.begin(), first_cap,
+                block_words.begin() + io::kSteeringHeaderWords);
+    flush_raw_block();
+
+    // Fast blocks (pure data, no 8-word steering header)
+    std::size_t pos = first_cap;
+    for (std::size_t f = 0; f < nfast; ++f) {
+      std::copy_n(padded.begin() + static_cast<std::ptrdiff_t>(pos),
+                  phys_words, block_words.begin());
+      flush_raw_block();
+      pos += phys_words;
     }
-
-    for (std::size_t i = 0; i < phys_words; ++i) {
-      io::write_be32(
-          blk[i],
-          std::span<std::byte, 4>(block_bytes.data() + i * 4u, 4u));
-    }
-    out.write(reinterpret_cast<const char*>(block_bytes.data()),
-              static_cast<std::streamsize>(block_bytes.size()));
-    bytes_written += block_bytes.size();
-
-    offset += chunk;
-    ++blk_idx;
   }
 
   return bytes_written;

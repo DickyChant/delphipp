@@ -705,8 +705,15 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
     }
     while (lpmb > 0) {
       if (zview.bank_nl(lpmb) >= 5) {
-        process_rawd_chain(
-            part.short_name, part.detector_id, zview.bank_link(lpmb, 5));
+        const auto pmb_id = zview.bank_idh(lpmb);
+        if (pmb_id == "RMUS") {
+          process_rawd_chain("MUS", reco::mus::kDetectorId, zview.bank_link(lpmb, 5));
+        } else if (pmb_id == "RSTC") {
+          process_rawd_chain("STC", reco::stc::kDetectorId, zview.bank_link(lpmb, 5));
+        } else {
+          process_rawd_chain(
+              part.short_name, part.detector_id, zview.bank_link(lpmb, 5));
+        }
       }
       lpmb = zview.bank_next(lpmb);
     }
