@@ -31,7 +31,9 @@ ParticleTag classify_charged(const TrackPidInput& in, float p_gev) noexcept {
   return ParticleTag::Pion;
 }
 
-float tag_mass_gev(ParticleTag tag) noexcept {
+}  // namespace
+
+float particle_mass_gev(ParticleTag tag) noexcept {
   switch (tag) {
     case ParticleTag::Electron: return 0.000511f;
     case ParticleTag::Muon:     return 0.105658f;
@@ -43,8 +45,6 @@ float tag_mass_gev(ParticleTag tag) noexcept {
     default:                    return 0.139570f;
   }
 }
-
-}  // namespace
 
 DstEvent build_short_dst(std::int32_t run,
                          std::int32_t event,
@@ -79,8 +79,11 @@ DstEvent build_short_dst(std::int32_t run,
     const float px = p * st * std::cos(ct.track.phi0);
     const float py = p * st * std::sin(ct.track.phi0);
     const float pz = p * ct_th;
-    const ParticleTag tag = classify_charged(ct, p);
-    const float m = tag_mass_gev(tag);
+    const ParticleTag tag =
+        (ct.final_pid.has_value() && *ct.final_pid != ParticleTag::Unknown)
+            ? *ct.final_pid
+            : classify_charged(ct, p);
+    const float m = particle_mass_gev(tag);
     const float energy = std::hypot(p, m);
 
     // Impact parameter w.r.t. primary vertex
@@ -108,6 +111,9 @@ DstEvent build_short_dst(std::int32_t run,
     vis_e += energy;
   }
 
+  // Massless calorimeter-cluster four-vector convention for neutral inputs:
+  // |p| = E_cluster (m = 0), matching both Photon and unmatched NeutralHadron
+  // clusters whose rest mass cannot be uniquely determined from calorimetry.
   for (const auto& nu : neutrals) {
     const float r = std::sqrt(nu.xyz_cm[0] * nu.xyz_cm[0] +
                               nu.xyz_cm[1] * nu.xyz_cm[1] +

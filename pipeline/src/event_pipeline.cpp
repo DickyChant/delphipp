@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -84,7 +85,8 @@ struct RawCaloCluster {
   float energy_gev = 0.0f;
   bool is_ecal = true;
   bool is_hpc = false;
-  bool matched = false;
+  std::int32_t owner_track_id = -1;
+  float match_score = 0.0f;
   std::array<float, 9> hpc_layer_energy_gev{};
 };
 
@@ -299,7 +301,8 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
         .energy_gev = energy_gev,
         .is_ecal = is_ecal,
         .is_hpc = is_hpc,
-        .matched = false,
+        .owner_track_id = -1,
+        .match_score = 0.0f,
         .hpc_layer_energy_gev = hpc_layers,
     });
   };
@@ -807,6 +810,7 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
     reco::pid::MuonIdInput muon_in{};
     reco::pid::HadronIdInput hadron_in{};
     std::int32_t n_vd_hits = 0;
+    float best_hpc_e = 0.0f;
   };
   std::vector<ChargedCandidate> charged_candidates;
   std::int32_t next_syn_id = -1;
@@ -1109,49 +1113,6 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
 
       const std::int32_t q = (chosen.inv_r >= 0.0f) ? +1 : -1;
       const float trk_phi = norm_phi(chosen.phi0);
-      float ecal_e = 0.0f;
-      float hcal_e = 0.0f;
-      std::array<float, 9> hpc_layers{};
-      float best_hpc_e = 0.0f;
-      float hpc_z_cm = 0.0f;
-      float hpc_dz_cm = 0.0f;
-      float hpc_dphi_pos = 0.0f;
-      float hpc_dphi_dir = 0.0f;
-      for (auto& cc : raw_calo_clusters) {
-        if (std::fabs(wrap_dphi(cc.phi_rad, trk_phi)) < 0.25f &&
-            std::fabs(cc.theta_rad - chosen.theta) < 0.35f) {
-          if (cc.is_ecal) {
-            ecal_e += cc.energy_gev;
-            if (cc.is_hpc) {
-              for (std::size_t lay = 0; lay < 9; ++lay) {
-                hpc_layers[lay] += cc.hpc_layer_energy_gev[lay];
-              }
-              if (cc.energy_gev > best_hpc_e) {
-                best_hpc_e = cc.energy_gev;
-                hpc_z_cm = cc.xyz_cm[2];
-                const float r_xy = std::hypot(cc.xyz_cm[0], cc.xyz_cm[1]);
-                const auto extrap = (r_xy > 10.0f)
-                                        ? propagate_to_cylinder(chosen, r_xy)
-                                        : std::nullopt;
-                if (extrap.has_value() &&
-                    std::isfinite(extrap->xyz[0]) && std::isfinite(extrap->xyz[1]) &&
-                    std::isfinite(extrap->xyz[2])) {
-                  hpc_dz_cm = extrap->xyz[2] - cc.xyz_cm[2];
-                  hpc_dphi_pos = wrap_dphi(
-                      std::atan2(extrap->xyz[1], extrap->xyz[0]), cc.phi_rad);
-                  hpc_dphi_dir = wrap_dphi(
-                      std::atan2(extrap->dir[1], extrap->dir[0]), cc.phi_rad);
-                } else {
-                  hpc_dphi_dir = wrap_dphi(trk_phi, cc.phi_rad);
-                }
-              }
-            }
-          } else {
-            hcal_e += cc.energy_gev;
-          }
-          cc.matched = true;
-        }
-      }
 
       bool has_mu = false;
       reco::pid::MuonDetector mu_det = reco::pid::MuonDetector::None;
@@ -1258,8 +1219,8 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
           .pid_input = dst::TrackPidInput{
               .track = chosen,
               .charge = q,
-              .ecal_energy_gev = ecal_e,
-              .hcal_energy_gev = hcal_e,
+              .ecal_energy_gev = 0.0f,
+              .hcal_energy_gev = 0.0f,
               .tpc_dedx = dedx,
               .has_muon_hit = has_mu,
               .rich_species = rich_sp,
@@ -1268,20 +1229,14 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
           .solver_cand = reco::tracking::CandidateTrack{
               .id = static_cast<std::int32_t>(charged_candidates.size()),
               .te_ids = std::move(te_ids),
-              .score = static_cast<double>(cl.hits.size()) +
-                       static_cast<double>(ecal_e + hcal_e) * 0.1,
+              .score = static_cast<double>(cl.hits.size()),
           },
           .electron_in = reco::pid::ElectronIdInput{
               .momentum_gev = chosen.p_gev(b0.bz),
               .charge = q,
               .theta_rad = chosen.theta,
-              .ecal_energy_gev = ecal_e,
-              .hcal_energy_gev = hcal_e,
-              .hpc_layer_energy_gev = hpc_layers,
-              .hpc_z_cm = hpc_z_cm,
-              .delta_z_cm = hpc_dz_cm,
-              .delta_phi_pos_rad = hpc_dphi_pos,
-              .delta_phi_dir_rad = hpc_dphi_dir,
+              .ecal_energy_gev = 0.0f,
+              .hcal_energy_gev = 0.0f,
               .tpc_dedx = dedx,
               .tpc_num_wires = tpc_hits,
               .rich_electron_likelihood = rich_el_lik,
@@ -1295,7 +1250,7 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
               .hit_pattern = mu_hit_pattern,
               .chi2_total_pdf = mu_chi2.chi2_total_pdf,
               .chi2_extrap_pdf = mu_chi2.chi2_extrap_pdf,
-              .hcal_total_energy_gev = hcal_e,
+              .hcal_total_energy_gev = 0.0f,
               .apply_hcal_mip_veto = true,
           },
           .hadron_in = reco::pid::HadronIdInput{
@@ -1304,19 +1259,10 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
               .tpc_num_wires = tpc_hits,
               .rich_liquid = rich_liq,
               .rich_gas = rich_gas,
+              .rich_chi2_override = std::nullopt,
           },
           .n_vd_hits = vd_hits,
       });
-    }
-
-    for (const auto& cc : raw_calo_clusters) {
-      if (!cc.matched) {
-        neutrals.push_back(dst::NeutralInput{
-            .xyz_cm = cc.xyz_cm,
-            .energy_gev = cc.energy_gev,
-            .is_ecal = cc.is_ecal,
-        });
-      }
     }
   }
 
@@ -1345,91 +1291,279 @@ EventRecoOutput EventReconstructionPipeline::reconstruct_event(
       out.tanagra.add_tkr(TkrBank{
           .charge = c.pid_input.charge,
           .perigee_params = {trk.eps, trk.z0, trk.theta, trk.phi0, trk.inv_r},
+          .te_refs = {},
       });
     }
   }
   out.tracks_after_ambiguity = accepted_tracks.size();
 
-  // 5. Short-DST construction (primary vertex + kinematics) & multi-algo PID enrichment
+  // 4b. Explicit exclusive calorimeter cluster ownership (raw tracking mode)
+  // Assign each compatible HPC/EMF/HAC cluster to at most one best-matching
+  // accepted track by spatial + energy match score; genuinely unmatched clusters
+  // feed neutral Short-DST particles with full energy conservation.
+  std::vector<std::size_t> neutral_cluster_indices;
+  if (!used_dtop_tree && pa_banks.empty() && st_banks.empty() &&
+      !raw_calo_clusters.empty()) {
+    std::vector<bool> cand_eligible(accepted_candidates.size(), false);
+    std::vector<float> cand_pmag(accepted_candidates.size(), 0.0f);
+    for (std::size_t ti = 0; ti < accepted_candidates.size(); ++ti) {
+      const float p = accepted_candidates[ti].pid_input.track.p_gev(b0.bz);
+      if (std::isfinite(p) && p > 0.0f && p <= 500.0f) {
+        cand_eligible[ti] = true;
+        cand_pmag[ti] = p;
+      }
+    }
+
+    for (auto& cc : raw_calo_clusters) {
+      const float r_xy = std::hypot(cc.xyz_cm[0], cc.xyz_cm[1]);
+      std::size_t best_ti = accepted_candidates.size();
+      float best_score = -1.0f;
+      float best_spatial_cost = 0.0f;
+      std::optional<ExtrapolatedPoint> best_extrap;
+
+      for (std::size_t ti = 0; ti < accepted_candidates.size(); ++ti) {
+        if (!cand_eligible[ti]) {
+          continue;
+        }
+        const auto& trk = accepted_candidates[ti].pid_input.track;
+        const float trk_phi = norm_phi(trk.phi0);
+        if (std::fabs(wrap_dphi(cc.phi_rad, trk_phi)) >= 0.25f ||
+            std::fabs(cc.theta_rad - trk.theta) >= 0.35f) {
+          continue;
+        }
+
+        std::optional<ExtrapolatedPoint> extrap;
+        if (std::fabs(cc.xyz_cm[2]) < 260.0f && r_xy > 10.0f) {
+          extrap = propagate_to_cylinder(trk, r_xy);
+        } else if (std::fabs(cc.xyz_cm[2]) >= 10.0f &&
+                   std::fabs(std::cos(trk.theta)) > 0.05f) {
+          extrap = propagate_to_z(trk, cc.xyz_cm[2]);
+        }
+
+        float dphi = std::fabs(wrap_dphi(trk_phi, cc.phi_rad));
+        float dtheta = std::fabs(trk.theta - cc.theta_rad);
+        const bool valid_extrap =
+            extrap.has_value() && std::isfinite(extrap->xyz[0]) &&
+            std::isfinite(extrap->xyz[1]) && std::isfinite(extrap->xyz[2]);
+        if (valid_extrap) {
+          dphi = std::fabs(wrap_dphi(
+              std::atan2(extrap->xyz[1], extrap->xyz[0]), cc.phi_rad));
+          const float er = std::hypot(extrap->xyz[0], extrap->xyz[1]);
+          const float eth = std::atan2(er, extrap->xyz[2]);
+          if (std::isfinite(eth)) {
+            dtheta = std::fabs(eth - cc.theta_rad);
+          }
+        }
+
+        const float spatial_cost =
+            (dphi / 0.05f) * (dphi / 0.05f) + (dtheta / 0.08f) * (dtheta / 0.08f);
+        float energy_cost = 0.0f;
+        const float p_mag = cand_pmag[ti];
+        if (p_mag > 0.1f) {
+          if (cc.is_ecal && cc.energy_gev > p_mag) {
+            const float ex =
+                (cc.energy_gev - p_mag) / std::max(0.35f * p_mag, 0.5f);
+            energy_cost = 0.5f * ex * ex;
+          } else if (!cc.is_ecal && cc.energy_gev > 1.2f * p_mag) {
+            const float ex =
+                (cc.energy_gev - 1.2f * p_mag) / std::max(0.5f * p_mag, 0.5f);
+            energy_cost = 0.5f * ex * ex;
+          }
+        }
+        const float score = 1.0f / (1.0f + spatial_cost + energy_cost);
+
+        if (score > best_score ||
+            (score == best_score && best_ti < accepted_candidates.size() &&
+             spatial_cost < best_spatial_cost)) {
+          best_score = score;
+          best_spatial_cost = spatial_cost;
+          best_ti = ti;
+          best_extrap = valid_extrap ? extrap : std::nullopt;
+        }
+      }
+
+      if (best_ti < accepted_candidates.size()) {
+        auto& cand = accepted_candidates[best_ti];
+        auto& trk_in = accepted_tracks[best_ti];
+        cc.owner_track_id = cand.solver_cand.id;
+        cc.match_score = best_score;
+
+        if (cc.is_ecal) {
+          cand.pid_input.ecal_energy_gev += cc.energy_gev;
+          cand.electron_in.ecal_energy_gev += cc.energy_gev;
+          trk_in.ecal_energy_gev += cc.energy_gev;
+          if (cc.is_hpc) {
+            for (std::size_t lay = 0; lay < 9; ++lay) {
+              cand.electron_in.hpc_layer_energy_gev[lay] +=
+                  cc.hpc_layer_energy_gev[lay];
+            }
+            if (cc.energy_gev > cand.best_hpc_e) {
+              cand.best_hpc_e = cc.energy_gev;
+              cand.electron_in.hpc_z_cm = cc.xyz_cm[2];
+              if (best_extrap.has_value()) {
+                cand.electron_in.delta_z_cm =
+                    best_extrap->xyz[2] - cc.xyz_cm[2];
+                cand.electron_in.delta_phi_pos_rad = wrap_dphi(
+                    std::atan2(best_extrap->xyz[1], best_extrap->xyz[0]),
+                    cc.phi_rad);
+                // Raw HPC clusters provide (R, phi, z) position without an
+                // independent shower-direction angle, so align delta_phi_dir
+                // with the extrapolated position residual rather than tangent dir.
+                cand.electron_in.delta_phi_dir_rad =
+                    cand.electron_in.delta_phi_pos_rad;
+              } else {
+                cand.electron_in.delta_phi_dir_rad = wrap_dphi(
+                    norm_phi(cand.pid_input.track.phi0), cc.phi_rad);
+              }
+            }
+          }
+        } else {
+          cand.pid_input.hcal_energy_gev += cc.energy_gev;
+          cand.electron_in.hcal_energy_gev += cc.energy_gev;
+          cand.muon_in.hcal_total_energy_gev += cc.energy_gev;
+          trk_in.hcal_energy_gev += cc.energy_gev;
+        }
+      }
+    }
+
+    for (std::size_t ci = 0; ci < raw_calo_clusters.size(); ++ci) {
+      const auto& cc = raw_calo_clusters[ci];
+      if (cc.owner_track_id < 0) {
+        neutrals.push_back(dst::NeutralInput{
+            .xyz_cm = cc.xyz_cm,
+            .energy_gev = cc.energy_gev,
+            .is_ecal = cc.is_ecal,
+        });
+        neutral_cluster_indices.push_back(ci);
+      }
+    }
+  }
+
+  // 5. Single final PID -> mass -> 4-vector pass feeding Short-DST & all derived observables
+  auto resolve_charged_pid = [](const ChargedCandidate& cand,
+                                float pmag) noexcept -> dst::ParticleTag {
+    auto mu_in = cand.muon_in;
+    mu_in.momentum_gev = pmag;
+    mu_in.theta_rad = cand.pid_input.track.theta;
+    mu_in.hcal_total_energy_gev = cand.pid_input.hcal_energy_gev;
+    const auto mu_res = reco::pid::identify_muon(mu_in);
+
+    auto el_in = cand.electron_in;
+    el_in.momentum_gev = pmag;
+    el_in.charge = cand.pid_input.charge;
+    el_in.theta_rad = cand.pid_input.track.theta;
+    el_in.ecal_energy_gev = cand.pid_input.ecal_energy_gev;
+    el_in.hcal_energy_gev = cand.pid_input.hcal_energy_gev;
+    const auto el_res = reco::pid::identify_electron(el_in);
+
+    auto had_in = cand.hadron_in;
+    had_in.momentum_gev = pmag;
+    const auto had_res = reco::pid::identify_hadron(had_in);
+
+    const bool is_mu =
+        (mu_res.tag >= reco::pid::MuonTag::Loose) ||
+        (mu_res.tag >= reco::pid::MuonTag::VeryLoose &&
+         mu_res.passes_hcal_mip_veto && pmag > 2.0f) ||
+        (cand.pid_input.has_muon_hit && pmag > 2.0f &&
+         mu_res.passes_hcal_mip_veto &&
+         mu_in.detector == reco::pid::MuonDetector::None);
+
+    if (is_mu) {
+      return dst::ParticleTag::Muon;
+    }
+    if (el_res.tag >= reco::pid::ElectronTag::Loose ||
+        (pmag > 1.0f && (cand.pid_input.ecal_energy_gev / pmag) > 0.75f &&
+         cand.pid_input.hcal_energy_gev < 1.0f &&
+         el_res.tag != reco::pid::ElectronTag::None)) {
+      return dst::ParticleTag::Electron;
+    }
+    if (had_res.proton_tag >= 1 ||
+        had_res.best_species == reco::rich::Species::Proton) {
+      return dst::ParticleTag::Proton;
+    }
+    if (had_res.kaon_tag >= 1 ||
+        had_res.best_species == reco::rich::Species::Kaon) {
+      return dst::ParticleTag::Kaon;
+    }
+    if (cand.pid_input.has_rich &&
+        had_res.best_species == reco::rich::Species::Electron) {
+      return dst::ParticleTag::Electron;
+    }
+    if (cand.pid_input.has_rich &&
+        had_res.best_species == reco::rich::Species::Muon) {
+      return dst::ParticleTag::Muon;
+    }
+    return dst::ParticleTag::Pion;
+  };
+
+  for (std::size_t ti = 0; ti < accepted_candidates.size(); ++ti) {
+    const float pmag = accepted_candidates[ti].pid_input.track.p_gev(b0.bz);
+    if (std::isfinite(pmag) && pmag > 0.0f && pmag <= 500.0f) {
+      accepted_tracks[ti].final_pid =
+          resolve_charged_pid(accepted_candidates[ti], pmag);
+    }
+  }
+
   out.dst_event = dst::build_short_dst(
       out.run, out.event, b0.bz, accepted_tracks, neutrals, beamspot, is_bhabha);
 
-  {
-    std::size_t cand_cursor = 0;
-    for (auto& ptcl : out.dst_event.particles) {
+  if (!raw_calo_clusters.empty() &&
+      !used_dtop_tree && pa_banks.empty() && st_banks.empty()) {
+    std::unordered_map<std::int32_t, std::int32_t> cand_to_dst_id;
+    std::size_t dst_charged_cursor = 0;
+    for (const auto& ptcl : out.dst_event.particles) {
       if (ptcl.charge == 0) {
         continue;
       }
-      while (cand_cursor < accepted_candidates.size()) {
-        const float cp = accepted_candidates[cand_cursor].pid_input.track.p_gev(b0.bz);
+      while (dst_charged_cursor < accepted_candidates.size()) {
+        const float cp =
+            accepted_candidates[dst_charged_cursor].pid_input.track.p_gev(b0.bz);
         if (std::isfinite(cp) && cp <= 500.0f) {
+          cand_to_dst_id[accepted_candidates[dst_charged_cursor].solver_cand.id] =
+              ptcl.id;
+          ++dst_charged_cursor;
           break;
         }
-        ++cand_cursor;
+        ++dst_charged_cursor;
       }
-      if (cand_cursor >= accepted_candidates.size()) {
-        break;
-      }
-      const auto& cand = accepted_candidates[cand_cursor++];
-      const float pmag = std::sqrt(ptcl.px * ptcl.px +
-                                   ptcl.py * ptcl.py +
-                                   ptcl.pz * ptcl.pz);
-      if (!std::isfinite(pmag) || pmag <= 0.0f) {
+    }
+
+    std::unordered_map<std::size_t, std::int32_t> neutral_cluster_to_dst_id;
+    std::size_t dst_neutral_cursor = 0;
+    for (const auto& ptcl : out.dst_event.particles) {
+      if (ptcl.charge != 0) {
         continue;
       }
+      if (dst_neutral_cursor < neutral_cluster_indices.size()) {
+        neutral_cluster_to_dst_id[neutral_cluster_indices[dst_neutral_cursor++]] =
+            ptcl.id;
+      }
+    }
 
-      auto mu_in = cand.muon_in;
-      mu_in.momentum_gev = pmag;
-      mu_in.theta_rad = cand.pid_input.track.theta;
-      mu_in.hcal_total_energy_gev = cand.pid_input.hcal_energy_gev;
-      const auto mu_res = reco::pid::identify_muon(mu_in);
-
-      auto el_in = cand.electron_in;
-      el_in.momentum_gev = pmag;
-      el_in.charge = cand.pid_input.charge;
-      el_in.theta_rad = cand.pid_input.track.theta;
-      el_in.ecal_energy_gev = cand.pid_input.ecal_energy_gev;
-      el_in.hcal_energy_gev = cand.pid_input.hcal_energy_gev;
-      const auto el_res = reco::pid::identify_electron(el_in);
-
-      auto had_in = cand.hadron_in;
-      had_in.momentum_gev = pmag;
-      const auto had_res = reco::pid::identify_hadron(had_in);
-
-      const bool is_mu =
-          (mu_res.tag >= reco::pid::MuonTag::Loose) ||
-          (mu_res.tag >= reco::pid::MuonTag::VeryLoose &&
-           mu_res.passes_hcal_mip_veto && pmag > 2.0f) ||
-          (cand.pid_input.has_muon_hit && pmag > 2.0f &&
-           mu_res.passes_hcal_mip_veto &&
-           mu_in.detector == reco::pid::MuonDetector::None);
-
-      if (is_mu) {
-        ptcl.muon_tag = true;
-        ptcl.pid = dst::ParticleTag::Muon;
+    out.calo_cluster_provenance.reserve(raw_calo_clusters.size());
+    for (std::size_t ci = 0; ci < raw_calo_clusters.size(); ++ci) {
+      const auto& cc = raw_calo_clusters[ci];
+      std::int32_t dst_id = -1;
+      if (cc.owner_track_id >= 0) {
+        if (auto it = cand_to_dst_id.find(cc.owner_track_id);
+            it != cand_to_dst_id.end()) {
+          dst_id = it->second;
+        }
       } else {
-        ptcl.muon_tag = false;
-        if (el_res.tag >= reco::pid::ElectronTag::Loose ||
-            (pmag > 1.0f && (cand.pid_input.ecal_energy_gev / pmag) > 0.75f &&
-             cand.pid_input.hcal_energy_gev < 1.0f &&
-             el_res.tag != reco::pid::ElectronTag::None)) {
-          ptcl.pid = dst::ParticleTag::Electron;
-        } else if (had_res.proton_tag >= 1 ||
-                   had_res.best_species == reco::rich::Species::Proton) {
-          ptcl.pid = dst::ParticleTag::Proton;
-        } else if (had_res.kaon_tag >= 1 ||
-                   had_res.best_species == reco::rich::Species::Kaon) {
-          ptcl.pid = dst::ParticleTag::Kaon;
-        } else if (cand.pid_input.has_rich &&
-                   had_res.best_species == reco::rich::Species::Electron) {
-          ptcl.pid = dst::ParticleTag::Electron;
-        } else if (cand.pid_input.has_rich &&
-                   had_res.best_species == reco::rich::Species::Muon) {
-          ptcl.pid = dst::ParticleTag::Muon;
-        } else {
-          ptcl.pid = dst::ParticleTag::Pion;
+        if (auto it = neutral_cluster_to_dst_id.find(ci);
+            it != neutral_cluster_to_dst_id.end()) {
+          dst_id = it->second;
         }
       }
+      out.calo_cluster_provenance.push_back(CaloClusterProvenance{
+          .cluster_index = ci,
+          .energy_gev = cc.energy_gev,
+          .is_ecal = cc.is_ecal,
+          .is_hpc = cc.is_hpc,
+          .owner_track_id = cc.owner_track_id,
+          .dst_particle_id = dst_id,
+          .match_score = cc.match_score,
+      });
     }
   }
 

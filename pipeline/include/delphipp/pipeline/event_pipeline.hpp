@@ -28,6 +28,16 @@ namespace delphipp::pipeline {
 // Map DELPHI numeric detector ID (e.g. 5 -> "TPC", 29 -> "HOF") to short name.
 [[nodiscard]] std::string detector_name(std::int32_t detector_id);
 
+struct CaloClusterProvenance {
+  std::size_t cluster_index = 0;
+  float energy_gev = 0.0f;
+  bool is_ecal = true;
+  bool is_hpc = false;
+  std::int32_t owner_track_id = -1;   // Owning candidate track ID, or -1 if unmatched neutral
+  std::int32_t dst_particle_id = -1;  // Final DstParticle::id (charged owner or emitted neutral)
+  float match_score = 0.0f;           // Spatial/energy match score in (0, 1]; 0 if unmatched
+};
+
 struct EventRecoOutput {
   std::int32_t run = 0;
   std::int32_t event = 0;
@@ -41,6 +51,7 @@ struct EventRecoOutput {
   std::size_t tracks_before_ambiguity = 0;
   std::size_t tracks_after_ambiguity = 0;
   std::size_t kalman_refits = 0;
+  std::vector<CaloClusterProvenance> calo_cluster_provenance;
   std::vector<reco::tracking::V0Candidate> v0_candidates;
   std::vector<dst::Jet> jets;
   dst::EventShape event_shape{};

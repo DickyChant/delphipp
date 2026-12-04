@@ -3,9 +3,43 @@
 
 #include "delphipp/dst/dst_writer.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <iomanip>
 
 namespace delphipp::dst {
+
+namespace {
+
+// Determine the HepMC3 mass field [GeV] consistent with the particle's
+// signed PDG code and four-vector (px, py, pz, E):
+//   - Charged particles with a known ParticleTag use exact PDG rest mass
+//     particle_mass_gev(p.pid), matching E = hypot(|p|, m) without float32
+//     E^2 - |p|^2 cancellation at high momentum.
+//   - Photons use exact mass 0.0.
+//   - Neutral hadrons from calorimeter clustering use the massless cluster
+//     four-vector convention (|p| = E_cluster, m = 0.0); if a caller supplies
+//     a massive neutral four-vector with E^2 - |p|^2 > 1e-4 * E^2, its
+//     invariant mass sqrt(max(0, E^2 - |p|^2)) is preserved.
+double hepmc_mass_gev(const DstParticle& p) noexcept {
+  if (p.charge != 0 && p.pid != ParticleTag::Unknown) {
+    return static_cast<double>(particle_mass_gev(p.pid));
+  }
+  if (p.charge == 0 && p.pid == ParticleTag::Photon) {
+    return 0.0;
+  }
+  const double e = static_cast<double>(p.energy);
+  const double p2 = static_cast<double>(p.px) * p.px +
+                    static_cast<double>(p.py) * p.py +
+                    static_cast<double>(p.pz) * p.pz;
+  const double m2 = e * e - p2;
+  if (p.charge == 0 && m2 <= 1e-4 * e * e) {
+    return 0.0;
+  }
+  return std::sqrt(std::max(0.0, m2));
+}
+
+}  // namespace
 
 void write_csv_header(std::ostream& out) {
   out << "run,event,particle_id,charge,pid,px,py,pz,energy,"
@@ -50,8 +84,9 @@ void write_hepmc3_event(std::ostream& out, const DstEvent& ev) {
                   ? -static_cast<std::int32_t>(p.pid)
                   : ((p.charge < 0) ? -static_cast<std::int32_t>(p.pid)
                                     : static_cast<std::int32_t>(p.pid));
+    const double mass_gev = hepmc_mass_gev(p);
     out << "P " << p.id << " -1 " << pdg << ' ' << p.px << ' ' << p.py << ' '
-        << p.pz << ' ' << p.energy << " 0 1\n";
+        << p.pz << ' ' << p.energy << ' ' << mass_gev << " 1\n";
   }
 }
 
