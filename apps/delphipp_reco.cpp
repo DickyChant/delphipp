@@ -33,6 +33,7 @@
 
 #include "delphipp/db/condition_db.hpp"
 #include "delphipp/dst/dst_writer.hpp"
+#include "delphipp/dst/root_writer.hpp"
 #include "delphipp/dst/short_dst.hpp"
 #include "delphipp/helix.hpp"
 #include "delphipp/io/fz_exchange.hpp"
@@ -64,6 +65,7 @@ struct CliOptions {
   std::string summary_json_path;
   std::string csv_out_path;
   std::string hepmc_out_path;
+  std::string root_out_path;
   std::int32_t run_number = 47014;
   std::int32_t event_number = 1;
   std::size_t max_events = 0;
@@ -84,6 +86,7 @@ void print_usage(std::ostream& os) {
      << "  --summary-json <file.json> Output structured reconstruction summary JSON\n"
      << "  --csv-out <file.csv>       Output Short-DST particle CSV table (alias: --csv)\n"
      << "  --hepmc-out <file.hepmc3>  Output HepMC3 Asciiv3 file (alias: --hepmc)\n"
+     << "  --root-out <file.root>     Output native ROOT TTree (alias: --root; requires -DDELPHIPP_WITH_ROOT=ON)\n"
      << "  --run <int>                Fallback/synthetic run number (default: 47014)\n"
      << "  --event <int>=0            Fallback/synthetic event number (default: 1)\n"
      << "  --max-events <N>           Maximum reconstructed physics events to export (N > 0)\n"
@@ -187,6 +190,9 @@ bool parse_cli(int argc, char** argv, CliOptions& opt) {
     } else if (arg == "--hepmc-out" || arg == "--hepmc") {
       if (!require_value(i, arg, val)) return false;
       opt.hepmc_out_path = std::string(val);
+    } else if (arg == "--root-out" || arg == "--root") {
+      if (!require_value(i, arg, val)) return false;
+      opt.root_out_path = std::string(val);
     } else if (arg == "--run") {
       if (!require_value(i, arg, val)) return false;
       if (!parse_strict_int32(val, opt.run_number)) {
@@ -300,6 +306,32 @@ bool finalize_output_file(std::ofstream& ofs,
   if (!ofs) {
     std::cerr << "delphipp_reco: failed closing " << label
               << " output file: " << path << '\n';
+    return false;
+  }
+  return true;
+}
+
+bool open_root_writer(const std::string& path,
+                      delphipp::dst::RootTreeWriter& writer) {
+  if (path.empty()) {
+    return true;
+  }
+  std::string err;
+  if (!writer.open(path, &err)) {
+    std::cerr << "delphipp_reco: " << err << '\n';
+    return false;
+  }
+  return true;
+}
+
+bool finalize_root_writer(const std::string& path,
+                          delphipp::dst::RootTreeWriter& writer) {
+  if (path.empty()) {
+    return true;
+  }
+  std::string err;
+  if (!writer.close(&err)) {
+    std::cerr << "delphipp_reco: " << err << '\n';
     return false;
   }
   return true;
@@ -722,10 +754,12 @@ int run_synthetic_event(const CliOptions& opt,
   std::ofstream summary_ofs;
   std::ofstream csv_ofs;
   std::ofstream hm_ofs;
+  delphipp::dst::RootTreeWriter root_writer;
   if (!open_output_file(opt.out_json_path, "--out", out_ofs) ||
       !open_output_file(opt.summary_json_path, "--summary-json", summary_ofs) ||
       !open_output_file(opt.csv_out_path, "--csv-out", csv_ofs) ||
-      !open_output_file(opt.hepmc_out_path, "--hepmc-out", hm_ofs)) {
+      !open_output_file(opt.hepmc_out_path, "--hepmc-out", hm_ofs) ||
+      !open_root_writer(opt.root_out_path, root_writer)) {
     return 1;
   }
 
@@ -820,6 +854,12 @@ int run_synthetic_event(const CliOptions& opt,
     delphipp::dst::write_hepmc3_event(hm_ofs, dst_ev);
     delphipp::dst::write_hepmc3_footer(hm_ofs);
   }
+  if (root_writer.is_open()) {
+    if (!root_writer.write_event(dst_ev)) {
+      std::cerr << "delphipp_reco: failed writing ROOT event\n";
+      return 1;
+    }
+  }
 
   if (summary_ofs.is_open()) {
     summary_ofs << "{\n"
@@ -875,7 +915,8 @@ int run_synthetic_event(const CliOptions& opt,
   if (!finalize_output_file(out_ofs, opt.out_json_path, "--out") ||
       !finalize_output_file(summary_ofs, opt.summary_json_path, "--summary-json") ||
       !finalize_output_file(csv_ofs, opt.csv_out_path, "--csv-out") ||
-      !finalize_output_file(hm_ofs, opt.hepmc_out_path, "--hepmc-out")) {
+      !finalize_output_file(hm_ofs, opt.hepmc_out_path, "--hepmc-out") ||
+      !finalize_root_writer(opt.root_out_path, root_writer)) {
     return 1;
   }
   return 0;
@@ -981,10 +1022,12 @@ int run_fz_file_reco(const CliOptions& opt,
   std::ofstream summary_ofs;
   std::ofstream csv_ofs;
   std::ofstream hm_ofs;
+  delphipp::dst::RootTreeWriter root_writer;
   if (!open_output_file(opt.out_json_path, "--out", out_ofs) ||
       !open_output_file(opt.summary_json_path, "--summary-json", summary_ofs) ||
       !open_output_file(opt.csv_out_path, "--csv-out", csv_ofs) ||
-      !open_output_file(opt.hepmc_out_path, "--hepmc-out", hm_ofs)) {
+      !open_output_file(opt.hepmc_out_path, "--hepmc-out", hm_ofs) ||
+      !open_root_writer(opt.root_out_path, root_writer)) {
     return 1;
   }
 
@@ -1045,6 +1088,25 @@ int run_fz_file_reco(const CliOptions& opt,
     }
     if (hm_ofs.is_open()) {
       delphipp::dst::write_hepmc3_event(hm_ofs, res.dst_event);
+    }
+    if (root_writer.is_open()) {
+      delphipp::dst::RootEventExtras extras{
+          .thrust = res.event_shape.thrust,
+          .y_cut_3to2 = res.event_shape.y_cut_3to2,
+          .p_event_btag = res.btag_result.p_event_btag,
+          .t1_accept = res.trigger_decision.t1.t1_accept,
+          .t2_accept = res.trigger_decision.t2.t2_accept,
+          .t3_accept = res.trigger_decision.t3_accept,
+          .t4_accept = res.trigger_decision.t4_accept,
+          .raw_blocklets = static_cast<std::int32_t>(res.raw_blocklets),
+          .zebra_banks = static_cast<std::int32_t>(res.zebra_banks),
+          .jets = res.jets,
+          .v0_candidates = res.v0_candidates,
+      };
+      if (!root_writer.write_event(res.dst_event, extras)) {
+        std::cerr << "delphipp_reco: failed writing ROOT event\n";
+        return 1;
+      }
     }
 
     event_jsons.push_back(res.tanagra.to_bank_diff_json(res.run, res.event));
@@ -1207,7 +1269,8 @@ int run_fz_file_reco(const CliOptions& opt,
   if (!finalize_output_file(out_ofs, opt.out_json_path, "--out") ||
       !finalize_output_file(summary_ofs, opt.summary_json_path, "--summary-json") ||
       !finalize_output_file(csv_ofs, opt.csv_out_path, "--csv-out") ||
-      !finalize_output_file(hm_ofs, opt.hepmc_out_path, "--hepmc-out")) {
+      !finalize_output_file(hm_ofs, opt.hepmc_out_path, "--hepmc-out") ||
+      !finalize_root_writer(opt.root_out_path, root_writer)) {
     return 1;
   }
   return 0;

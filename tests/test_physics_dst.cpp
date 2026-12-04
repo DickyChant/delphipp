@@ -12,6 +12,7 @@
 #include "delphipp/dst/dst_fix.hpp"
 #include "delphipp/dst/energy_flow.hpp"
 #include "delphipp/dst/event_assoc.hpp"
+#include "delphipp/dst/root_writer.hpp"
 #include "delphipp/dst/short_dst.hpp"
 #include "delphipp/helix.hpp"
 #include "delphipp/magnetic_field.hpp"
@@ -205,6 +206,15 @@ int main() {
     assert(std::fabs(dst_ev.particles[0].impact_z_cm - 0.0232f) < 1e-5f);
     assert(std::fabs(dst_ev.particles[1].energy - 25.02f * 1.05f) < 1e-2f);
     assert(dst_ev.visible_energy_gev > 90.0f);
+
+    // 6. Optional native ROOT writer contract check
+    dst::RootTreeWriter rw;
+    DELPHIPP_CHECK(!rw.is_open());
+    if (!dst::RootTreeWriter::is_available()) {
+      std::string err;
+      DELPHIPP_CHECK(!rw.open("should_not_create.root", &err));
+      DELPHIPP_CHECK(err.find("DELPHIPP_WITH_ROOT") != std::string::npos);
+    }
   }
 
   std::cout << "test_physics_dst: PASS\n";
