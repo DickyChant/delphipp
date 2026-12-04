@@ -8,12 +8,20 @@
 
 #pragma once
 
+#include <cstdint>
 #include <ostream>
 #include <span>
 
 #include "delphipp/dst/short_dst.hpp"
 
 namespace delphipp::dst {
+
+// Signed PDG code consistent with particle charge and ParticleTag.
+[[nodiscard]] std::int32_t signed_pdg_code(const DstParticle& p) noexcept;
+
+// Consistent rest mass [GeV] for HepMC3 and ROOT exports (exact PDG mass for
+// charged identified particles; 0.0 for photons and massless calo neutrals).
+[[nodiscard]] double consistent_mass_gev(const DstParticle& p) noexcept;
 
 void write_csv_header(std::ostream& out);
 void write_csv_event(std::ostream& out, const DstEvent& ev);

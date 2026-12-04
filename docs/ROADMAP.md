@@ -54,8 +54,8 @@ All 18 subdetectors, tracking, PID, b-tag, trigger, V0, and calibration packages
 
 ### Tier 4 — Modern HEP Outputs (ROOT / EDM4hep) & Optional Legacy Writers (`v1.4`)
 Because DELPHI++ already parses full event trees (`ShortDST`, `TanagraStore`, `SIM_` truth, calorimeter provenance, jets, V0s) and CI already runs in CVMFS/container environments, nothing blocks writing modern **ROOT** analysis formats directly while keeping the core build dependency-free:
-- [ ] **Optional native C++ ROOT exporter (`-DDELPHIPP_WITH_ROOT=ON`, default `OFF`):** Find `ROOT` (`Tree`, `ROOTNTuple`, `RIO`) optionally in CMake and add `--root-out <file.root>` to `delphipp_reco` and `delphipp_sim` (writing standard `TTree` / `RNTuple` branches for run/event metadata, tracks, Short-DST particles, truth `SIM_` links, jets, V0s, b-tag, and triggers — replacing legacy `hntuple`/`qc_ntuple` ntuples with direct `ROOT` and/or `EDM4hep` schemas).
-- [ ] **Dependency-free `uproot` / Parquet converter:** Add a lightweight Python tool (`tools/export_to_root.py`) converting DELPHI++ NDJSON/CSV/HepMC3 outputs to `.root` via `uproot`/`awkward` on systems without a C++ ROOT installation.
+- [x] **Optional native C++ ROOT exporter (`-DDELPHIPP_WITH_ROOT=ON`, default `OFF`):** `delphipp::dst::RootTreeWriter` (`RIO` + `Tree`) and `delphipp_reco --root-out <file.root>` writing structured `TTree` branches (run/event scalars, jagged signed-PDG & rest-mass particles, jets, V0s) while keeping standard builds dependency-free; `RNTuple`/`EDM4hep` schemas remain optional future extensions.
+- [x] **Dependency-free `uproot` / Parquet converter:** Added [tools/export_to_root.py](../tools/export_to_root.py) (verified with live `uproot.open` readback in CI) converting DELPHI++ CSV tables and/or `--summary-json` to `.root` `TTree`s without requiring a C++ ROOT toolchain.
 - [ ] **Optional legacy ZEBRA DST writers:** Add binary `DTOP` (Short-DST) and `LONGDST` (`longdst`/`moddst`) writers only if downstream legacy Fortran tools need to ingest DELPHI++-reconstructed DSTs.
 
 ## Static Codebase Scale (`simana_v94d`)

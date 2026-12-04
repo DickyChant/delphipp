@@ -517,6 +517,7 @@ class DelphippRecoCliTests(unittest.TestCase):
             ["--summary-json"],
             ["--csv-out"],
             ["--hepmc-out"],
+            ["--root-out"],
             ["--ddb"],
             ["--ddb-asc"],
             ["--ddb-kapack"],
@@ -564,6 +565,13 @@ class DelphippRecoCliTests(unittest.TestCase):
                 with self.subTest(mode="fz", flag=flag):
                     r_fz = self._run_reco(["--input", str(fz_path), flag, bad_target])
                     self.assertNotEqual(r_fz.returncode, 0)
+
+            # --root-out without DELPHIPP_WITH_ROOT fails cleanly and writes no partial file
+            root_target = tdir / "out.root"
+            r_root = self._run_reco(["--root-out", str(root_target)])
+            if r_root.returncode != 0:
+                self.assertIn("DELPHIPP_WITH_ROOT", r_root.stderr)
+                self.assertFalse(root_target.exists())
 
     def test_json_escaping_for_special_filenames(self) -> None:
         if os.name == "nt":

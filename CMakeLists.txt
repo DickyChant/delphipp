@@ -15,6 +15,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DELPHIPP_BUILD_TESTS "Build C++ unit and integration tests" ON)
 option(DELPHIPP_ENABLE_LEGACY_FORTRAN "Enable mixed Fortran/C++ strangler build against simana_v94d" OFF)
+option(DELPHIPP_WITH_ROOT "Enable optional native CERN ROOT TTree output (--root-out)" OFF)
 set(DELPHIPP_SIMANA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../simana_v94d" CACHE PATH "Path to simana_v94d checkout")
 
 if(DELPHIPP_ENABLE_LEGACY_FORTRAN)
