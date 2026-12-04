@@ -667,16 +667,50 @@ io::ParsedFzEvent digitize_calo_muon_rich(std::int32_t run,
     raw_links[20 - 1] = pmb_hof_addr;
   }
 
-  // Legacy EDRA for MUS surround muon chambers (strip+tube pairs)
+  auto chain_pmb_into_slot = [&](std::size_t raw_link_1based,
+                                 std::int32_t new_pmb_addr) {
+    const std::size_t idx = raw_link_1based - 1;
+    if (raw_links[idx] == 0) {
+      raw_links[idx] = new_pmb_addr;
+      return;
+    }
+    std::int32_t cur = raw_links[idx];
+    std::size_t guard = 0;
+    while (cur > 0 && guard++ < 1000u) {
+      auto it = std::find_if(
+          ev.banks.begin(), ev.banks.end(),
+          [cur](const io::ParsedZebraBank& bk) { return bk.orig_addr == cur; });
+      if (it == ev.banks.end()) {
+        break;
+      }
+      if (it->next_link <= 0) {
+        it->next_link = new_pmb_addr;
+        break;
+      }
+      cur = it->next_link;
+    }
+  };
+
+  // Legacy EDRA for MUS surround muon chambers (attached via RMUS PMB on RAW slot 14)
   if (!mus_hits.empty()) {
+    const std::int32_t edra_addr = alloc_addr();
+    const std::int32_t pmb_mus_addr = alloc_addr();
     ev.banks.push_back(make_zebra_bank(
-        "EDRA", alloc_addr(), 0, 0, 0, 0, {}, wrap_standard_blocklet(kDetMus, mus_hits)));
+        "EDRA", edra_addr, 0, 0, pmb_mus_addr, 0, {}, wrap_standard_blocklet(kDetMus, mus_hits)));
+    ev.banks.push_back(make_zebra_bank(
+        "RMUS", pmb_mus_addr, 5, 5, raw_addr, 0, {0, 0, 0, 0, edra_addr}, {15, 0}));
+    chain_pmb_into_slot(14, pmb_mus_addr);
   }
 
-  // Legacy STRA for STIC forward luminosity calorimeter
+  // Legacy STRA for STIC forward luminosity calorimeter (attached via RSTC PMB on RAW slot 17)
   if (!stc_hits.empty()) {
+    const std::int32_t stra_addr = alloc_addr();
+    const std::int32_t pmb_stc_addr = alloc_addr();
     ev.banks.push_back(make_zebra_bank(
-        "STRA", alloc_addr(), 0, 0, 0, 0, {}, wrap_standard_blocklet(kDetStc, stc_hits)));
+        "STRA", stra_addr, 0, 0, pmb_stc_addr, 0, {}, wrap_standard_blocklet(kDetStc, stc_hits)));
+    ev.banks.push_back(make_zebra_bank(
+        "RSTC", pmb_stc_addr, 5, 5, raw_addr, 0, {0, 0, 0, 0, stra_addr}, {15, 0}));
+    chain_pmb_into_slot(17, pmb_stc_addr);
   }
 
   ev.banks.push_back(make_zebra_bank(

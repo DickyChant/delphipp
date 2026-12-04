@@ -947,7 +947,7 @@ int run_fz_file_reco(const CliOptions& opt,
     if (used_fb) {
       ++fallback_reco_evt;
     }
-    if (!opt.include_truth_records) {
+    if (!opt.include_truth_records && trim_right_spaces(ev.top_bank) != "ZIP") {
       if (!seen_reco_keys.insert({ev_run, ev_num}).second) {
         ++duplicate_physics_events_skipped;
         continue;

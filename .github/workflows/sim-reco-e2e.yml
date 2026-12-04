@@ -20,6 +20,10 @@ on:
     paths:
       - ".github/workflows/sim-reco-e2e.yml"
       - "apps/delphipp_fz_words.cpp"
+      - "apps/delphipp_reco.cpp"
+      - "apps/delphipp_sim.cpp"
+      - "pipeline/**"
+      - "sim/**"
       - "tools/bank_diff.py"
       - "tools/compare_rawd_words.py"
       - "tools/fortran_fz_dump.f"
@@ -158,6 +162,7 @@ jobs:
             ./build/apps/delphipp_fz_inspect "$f" | tee "$PWD/e2e_reports/${base}_inspect.json"
             ./build/apps/delphipp_reco \
               --input "$f" \
+              --include-truth-records \
               --verbose \
               --out "$PWD/e2e_reports/${base}_reco.json" \
               --summary-json "$PWD/e2e_reports/${base}_summary.json" \
@@ -198,6 +203,19 @@ jobs:
               --summary-json "$PWD/e2e_reports/sdst_b_summary.json"
             diff -u "$PWD/e2e_reports/sdst_a_summary.json" "$PWD/e2e_reports/sdst_b_summary.json"
           fi
+
+          echo "=== Generating delphipp_sim audit FZ stream (8 events: SIM_ + TOP) ==="
+          ./build/apps/delphipp_sim \
+            --events 8 \
+            --process qqbar \
+            --seed 42 \
+            --out "$PWD/sim_out/delphipp_sim_audit.fz" \
+            --verbose
+          ./build/apps/delphipp_reco \
+            --input "$PWD/sim_out/delphipp_sim_audit.fz" \
+            --summary-json "$PWD/e2e_reports/delphipp_sim_audit_summary.json"
+          ./build/apps/delphipp_fz_words "$PWD/sim_out/delphipp_sim_audit.fz" \
+            > "$PWD/e2e_reports/cpp_delphipp_sim_audit.txt"
 
           echo "=== Probing live binary KAPACK condition database files on CVMFS ==="
           KAPACK_SAMPLE=""
@@ -261,10 +279,10 @@ jobs:
               /work/fortran_fz_dump /work/output/reference_rawd.fadsim 3840 --rawd-words \
                 > /work/output/fortran_reference_rawd.txt
 
-              for f in simana.fadsim simana.sdst; do
+              for f in simana.fadsim simana.sdst delphipp_sim_audit.fz; do
                 if [ -f "/work/output/$f" ]; then
                   echo "=== Running Fortran CERNLIB FZIN on $f ==="
-                  if [ "$f" = simana.fadsim ]; then
+                  if [ "$f" = simana.fadsim ] || [ "$f" = delphipp_sim_audit.fz ]; then
                     /work/fortran_fz_dump "/work/output/$f" 3840 --rawd-words > "/work/output/fortran_${f}.txt"
                   else
                     /work/fortran_fz_dump "/work/output/$f" | tee "/work/output/fortran_${f}.txt"
@@ -291,6 +309,13 @@ jobs:
             --expected-main "$EXPECTED_MAIN" \
             | tee e2e_reports/compare_rawd_words.txt
 
+          echo "=== Reverse cross-implementation gate: delphipp_sim -> CERNLIB FZIN ==="
+          python3 tools/compare_rawd_words.py \
+            e2e_reports/fortran_delphipp_sim_audit.fz.txt \
+            e2e_reports/cpp_delphipp_sim_audit.txt \
+            --expected-main 8 \
+            | tee e2e_reports/compare_delphipp_sim_audit.txt
+
       - name: Compare Fortran and C++ event summaries (counts and tolerances)
         run: |
           set -euo pipefail
@@ -307,6 +332,16 @@ jobs:
               fi
             fi
           done
+          if [ -f "$PWD/e2e_reports/fortran_delphipp_sim_audit.fz.txt" ] && [ -f "$PWD/e2e_reports/delphipp_sim_audit_summary.json" ]; then
+            CHECKED=$((CHECKED + 1))
+            if ! python3 tools/compare_fortran_cpp.py \
+                 --fortran "$PWD/e2e_reports/fortran_delphipp_sim_audit.fz.txt" \
+                 --cpp "$PWD/e2e_reports/delphipp_sim_audit_summary.json" \
+                 --label "delphipp_sim_audit.fz" \
+                 | tee "$PWD/e2e_reports/compare_delphipp_sim_audit_summary.txt"; then
+              FAILED=1
+            fi
+          fi
           test "$CHECKED" -gt 0
           test "$FAILED" -eq 0
 
